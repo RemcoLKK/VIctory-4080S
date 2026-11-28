@@ -2405,7 +2405,7 @@ pub(crate) fn placed_known(address: u64, desc: &[u32; 14]) -> Option<This> {
     let mut key = *desc;
     key[1] = 0;
     key[13] = 0;
-    let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+    let map = placed_map();
     map.get(&(address, key)).or_else(|| map.get(&(address, *desc))).map(|&r| r as This)
 }
 
@@ -3291,7 +3291,7 @@ impl Drop for HostTexture {
 /// (never released), for the memory line.
 #[cfg(all(windows, feature = "diagnostics"))]
 pub(crate) fn placed_textures() -> u64 {
-    PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner()).len() as u64
+    placed_map().len() as u64
 }
 
 /// Moves the host texture to `wanted` (a host texture state); the host
@@ -3895,20 +3895,38 @@ pub(crate) extern "system" fn create_at_address(
 /// The resource is kept for the run (views and lists name its address);
 /// its host texture is let go when nothing names it any more
 /// ([`let_go_idle`]) and made again on the next use.
+/// Read by every list thread for every placed texture a draw binds, so it is read
+/// beside one another and written only to add one ([`texture_at`]).
 #[cfg(windows)]
-static PLACED_TEXTURES: std::sync::Mutex<std::collections::BTreeMap<(u64, [u32; 14]), usize>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static PLACED_TEXTURES: std::sync::RwLock<std::collections::BTreeMap<(u64, [u32; 14]), usize>> =
+    std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+/// The table of placed textures, to look in.
+#[cfg(windows)]
+fn placed_map() -> std::sync::RwLockReadGuard<'static, std::collections::BTreeMap<(u64, [u32; 14]), usize>> {
+    PLACED_TEXTURES.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Held while [`texture_at`] makes the resource for a placed texture: one is made at a
+/// time, out of [`PLACED_TEXTURES`]'s lock. The table was locked while the resource was
+/// made, which waits for the table of textures the sweep holds while it looks through
+/// them all (`textures`), and every list thread that bound a placed texture waited behind
+/// it: 233 ms of threads' waits for the table within 158 ms of frames on an RTX 4080 SUPER
+/// (the same code in the 7900 XTX fork, session play-20261127-052212, the prologue).
+#[cfg(windows)]
+static PLACED_MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The placed textures asked for with filler words set, as asked
 /// (address and description): for [`PLACED_TWINS`]. Diagnostics builds
 /// only: nothing outside `copystat` (itself diagnostics-only) consumes
 /// [`placed_filler_twins`], so a build without that feature carries
-/// neither this set nor its own mutex, nor the per-call tracking in
+/// neither this set nor its own lock, nor the per-call tracking in
 /// [`texture_at`] that would otherwise take it on every placed-texture
-/// lookup, hit or not.
+/// lookup, hit or not. Read beside one another, written only for a
+/// description not seen before.
 #[cfg(all(windows, feature = "diagnostics"))]
-static PLACED_RAW: std::sync::Mutex<std::collections::BTreeSet<(u64, [u32; 14])>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static PLACED_RAW: std::sync::RwLock<std::collections::BTreeSet<(u64, [u32; 14])>> =
+    std::sync::RwLock::new(std::collections::BTreeSet::new());
 
 /// Placed textures asked for a second time with other filler words in
 /// their description: each was a second resource and host copy before the
@@ -3982,7 +4000,7 @@ pub(crate) fn texture_at_made(address: u64, desc: &[u32; 14]) -> Option<This> {
     let mut key = *desc;
     key[1] = 0;
     key[13] = 0;
-    let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+    let map = placed_map();
     let found = map.get(&(address, key)).or_else(|| map.get(&(address, *desc)))?;
     Some(*found as This)
 }
@@ -4015,34 +4033,43 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
         key[13] = 0;
     }
     let desc = &key;
-    let mut map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
     // How many resources the filler alone would have added (a count for
     // the log: `placed_filler_twins`). Diagnostics builds only: without
-    // that feature this whole block -- its mutex, its set, and its O(seen
+    // that feature this whole block -- its lock, its set, and its O(seen
     // so far at this address) scan on every new raw description -- does
     // not exist, not just "does nothing"; see `PLACED_RAW`.
     #[cfg(feature = "diagnostics")]
     if raw != key {
-        let mut seen = PLACED_RAW.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.insert((address, raw)) {
-            let others = seen.range((address, [0; 14])..=(address, [u32::MAX; 14])).filter(|(_, r)| {
-                let mut blank = *r;
-                blank[1] = 0;
-                blank[13] = 0;
-                blank == key
-            });
-            if others.count() > 1 {
-                PLACED_TWINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let known = PLACED_RAW.read().unwrap_or_else(|e| e.into_inner()).contains(&(address, raw));
+        if !known {
+            let mut seen = PLACED_RAW.write().unwrap_or_else(|e| e.into_inner());
+            if seen.insert((address, raw)) {
+                let others = seen.range((address, [0; 14])..=(address, [u32::MAX; 14])).filter(|(_, r)| {
+                    let mut blank = *r;
+                    blank[1] = 0;
+                    blank[13] = 0;
+                    blank == key
+                });
+                if others.count() > 1 {
+                    PLACED_TWINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         }
     }
-    if let Some(&r) = map.get(&(address, *desc)) {
-        return Some(r as This);
+    let known = || placed_map().get(&(address, *desc)).map(|&r| r as This);
+    if let Some(r) = known() {
+        return Some(r);
     }
     // SAFETY: 56 bytes in the description's layout.
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
     if d.dimension == BUFFER {
         return None;
+    }
+    // Made one at a time, the table open meanwhile (`PLACED_MAKING`); another
+    // thread may have made this one while this one waited.
+    let _making = PLACED_MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = known() {
+        return Some(r);
     }
     let mut out = std::ptr::null();
     let made = create_at_address(
@@ -4057,13 +4084,18 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
     if made != S_OK {
         return None;
     }
-    map.insert((address, *desc), out as usize);
     crate::texture::placed_in_host_written(address, desc);
     placed_inside_target(address, out);
+    // Placed before others find it in the table (as when it was locked
+    // throughout): `want_level` looks at that.
     resource(out)
         .host
         .placed
         .store(true, std::sync::atomic::Ordering::Relaxed);
+    PLACED_TEXTURES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert((address, *desc), out as usize);
     Some(out)
 }
 
