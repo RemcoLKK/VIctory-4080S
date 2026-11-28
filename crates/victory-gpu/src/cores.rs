@@ -137,6 +137,42 @@ fn halves() -> Option<&'static (Vec<u32>, Vec<u32>)> {
     HALVES.get_or_init(|| split(&cpu_sets(), &last_level_caches())).as_ref()
 }
 
+/// `VICTORY_SUBMIT_CORE=own` where there are no [`halves`] and one kind of core
+/// (a single-CCD processor such as a Ryzen 7 5800X3D): the submitting thread
+/// gets a physical core of its own, the last one (the first takes most of the
+/// system's interrupts), both its logical processors kept out of the process's
+/// default sets, so no helper or title thread shares that core with it. In a
+/// busy street (2026-11-29, 8 cores, 16 logical processors) the process kept
+/// 8.5 to 9.8 of them busy and the submitting thread, which every frame
+/// waits for, ran 67% of its time; it is not given the highest priority
+/// unless `VICTORY_SUBMIT_PRIORITY=2` asks.
+fn own_core_alone() {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessDefaultCpuSets};
+    let sets = cpu_sets();
+    let classes: Vec<(u32, u8)> = sets.iter().map(|s| (s.0, s.1)).collect();
+    if !fast_of(&classes).is_empty() {
+        tracing::info!("VICTORY_SUBMIT_CORE=own: cores of two kinds; the submitting thread is kept on the fast ones instead");
+        return;
+    }
+    let last_first: Vec<(u32, u8, u8, u8)> = sets.iter().rev().copied().collect();
+    let all: Vec<u32> = sets.iter().map(|s| s.0).collect();
+    let Some((id, others)) = carve_core(&last_first, &all) else {
+        return;
+    };
+    // SAFETY: our own process and a list of the system's own set ids.
+    if unsafe { SetProcessDefaultCpuSets(GetCurrentProcess(), others.as_ptr(), others.len() as u32) } == 0 {
+        tracing::warn!(error = %std::io::Error::last_os_error(), "VICTORY_SUBMIT_CORE=own: the process could not be kept off a core");
+        return;
+    }
+    tracing::info!(
+        submit_set = id,
+        others = others.len(),
+        "VICTORY_SUBMIT_CORE=own: the submitting thread gets a physical core of its own, the rest of the process the others"
+    );
+    let _ = PROCESS_SETS.set(others);
+    SUBMIT_SET.store(id, std::sync::atomic::Ordering::Release);
+}
+
 /// Whether [`place_process`] put the process on one half.
 static PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Reserved CPU set id for `victory-submit` when [`submit_core_mode`] carves a dedicated core.
@@ -151,7 +187,11 @@ pub(crate) fn place_process() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let Some((big, rest)) = halves() else {
-            tracing::info!("no larger cache on a part of 16 logical processors or more: the process is not placed");
+            if std::env::var("VICTORY_SUBMIT_CORE").is_ok_and(|v| v.trim() == "own") {
+                own_core_alone();
+            } else {
+                tracing::info!("no larger cache on a part of 16 logical processors or more: the process is not placed");
+            }
             return;
         };
         let sets = cpu_sets();
