@@ -89,7 +89,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_LEVELS_ON_DEMAND", "0"),
     ("VICTORY_PRELUDE_UPLOADS", "1"),
     ("VICTORY_SHOW_NEW_LATER", "1"),
-    ("VICTORY_POOL_SMALL", "0"),
+    // (VICTORY_POOL_SMALL: off on AMD cards only, `play`.)
     ("VICTORY_TABLED_REREAD", "1"),
     ("VICTORY_QUEUE_HOST_TEXTURES", "0"),
     // Descriptor heaps' records
@@ -598,6 +598,13 @@ fn older_rtx(name: &str) -> bool {
     model.len() == 4 && (model.starts_with("20") || model.starts_with("30"))
 }
 
+/// An AMD card ("AMD Radeon RX 7900 XTX", "Radeon RX 6800"): small textures stay at multiples of
+/// 64 KiB there (`VICTORY_POOL_SMALL`, see `play`).
+fn amd_card(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    name.contains("RADEON") || name.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "AMD")
+}
+
 /// Runs the fetcher: MFG Unlocker from its author's GitHub release into `to`.
 fn fetch_mfg(to: &Path) -> Result<()> {
     std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
@@ -933,6 +940,15 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
     {
         s.insert("VICTORY_MFG_UNLOCKER_DLL".to_owned(), dll.to_string_lossy().into_owned());
     }
+    // Small textures at multiples of 4 KiB in their texture block (victory-gpu `pool`,
+    // `small_placement`): on, but not on AMD cards, where the two device losses of the night of
+    // 2026-11-25 (VIctory-Belobug-AMD) faulted in such textures. On an RTX 4080 SUPER (2026-11-29,
+    // a street turned about in view, Series S image) it held 119,194 textures in 4,080 MB of blocks
+    // where 64 KiB placement held 64,095 in 6,720 MB with 136 waiting for room: the card's memory
+    // in use 8.4 GB in place of 11.0, no device loss. `--set VICTORY_POOL_SMALL=0` or `=1` decides.
+    if !s.contains_key("VICTORY_POOL_SMALL") && victory_hle::streamline::adapter_name().is_some_and(|card| amd_card(&card)) {
+        s.insert("VICTORY_POOL_SMALL".to_owned(), "0".to_owned());
+    }
     // The first start of this victory.exe (no mark for its bytes yet): the game plays a little
     // and starts again by itself (crates\victory-gpu\src\host\menu.rs, `warmup`), since a new
     // exe's first run stays at about 14 fps. `--set VICTORY_WARMUP_RESTART=0`: not done.
@@ -1255,6 +1271,9 @@ VICTORY_MENU_S_RES=360
         assert!(older_rtx("NVIDIA GeForce RTX 3080 Ti") && older_rtx("NVIDIA GeForce RTX 2060 SUPER") && older_rtx("NVIDIA GeForce RTX 3050 Laptop GPU"));
         assert!(!older_rtx("NVIDIA GeForce RTX 5070") && !older_rtx("NVIDIA GeForce RTX 4090") && !older_rtx("NVIDIA GeForce GTX 1080"));
         assert!(!older_rtx("NVIDIA RTX A2000") && !older_rtx("AMD Radeon RX 7900 XTX") && !older_rtx(""));
+        // Small texture placement stays off on these only.
+        assert!(amd_card("AMD Radeon RX 7900 XTX") && amd_card("Radeon RX 6800") && amd_card("AMD Radeon(TM) Graphics"));
+        assert!(!amd_card("NVIDIA GeForce RTX 4080 SUPER") && !amd_card("Intel(R) Arc(TM) A770") && !amd_card(""));
     }
 
     /// Settings read again after `prepare` clears the others survive it.
