@@ -228,6 +228,51 @@ fn placed_read_on_cpu(does: &[Does], written: &[(usize, usize)]) -> bool {
 /// Why [`plan`] refuses for [`place`].
 const BEHIND_PLACED: &str = "a copy at its place in a list writes what it reads, or reads or writes what it writes";
 
+/// Why stage 1 refuses a submission that has to take a buffer copy along.
+const BUFFER_COPY: &str = "a buffer copy (VICTORY_CARD_STEPS=2 does it on the card)";
+
+/// Since the last frame-rate line: destinations of buffer copies given a host
+/// copy by [`place_ahead`].
+static PLACED_AHEAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Stage 1 refused a submission for a buffer copy ([`BUFFER_COPY`]): the
+/// copies that stage 2 would have done on the card are given a host copy of
+/// their destination, as stage 2 gives them one ([`holder`] makes it), so that
+/// the title's next recording of such a copy is done on the card at its place
+/// in its list ([`place`]) and no longer has its submission wait.
+///
+/// Why: `place_copy` leaves a copy to the CPU while its destination has no host
+/// copy, and stage 1 refuses every submission that has to take one along. The
+/// first submission wait each time is for everything in the air that writes
+/// what it reads. Stage 2 made the host copy the first time it took such a
+/// copy, and from then on the copy was placed: in the runs of 2026-11-28
+/// (RTX 4080 SUPER, Series S image) stage 2 did buffer copies on the card only
+/// in its first minute, and left 2 copies a frame to the CPU where stage 1
+/// left 8 for the whole run, with 0.85 submissions a frame refused for one and
+/// 14 ms a frame of the submitting thread waiting for flights (26 ms with the
+/// Series X image). The wait is the card's work in the air, so it grows on a
+/// slower card.
+///
+/// The copies are the ones of a stage-2 plan of the same steps; where that
+/// plan is refused as well, the copies that flights hold up themselves.
+/// Nothing is done on the card here, and this submission still waits.
+fn place_ahead(does: &[Does]) {
+    let mut served = Vec::new();
+    let copies: Vec<usize> = match plan_with(does, 2, true, placed_fills(), &mut None, &mut served) {
+        Ok(plan) => plan.into_iter().map(|(i, _)| i).collect(),
+        Err(_) => (0..does.len()).filter(|&i| matches!(does[i], Does::Copy { asked: true, .. })).collect(),
+    };
+    for i in copies {
+        if let Does::Copy { dst, len, .. } = does[i]
+            && len > 0
+            && crate::shadow::peek(dst as u64, len as u64).is_none()
+            && crate::shadow::find(dst as u64, len as u64).is_some()
+        {
+            PLACED_AHEAD.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 /// The bytes of our buffer between reading and writing: what one submission
 /// may do this way (each place read once, however many fills take it).
 const BETWEEN: u64 = 4 << 20;
@@ -424,7 +469,7 @@ fn plan_with(
     served: &mut Vec<(usize, usize)>,
 ) -> Result<Vec<(usize, u32)>, &'static str> {
     let takes = |d: &Does| match *d {
-        Does::Copy { .. } if stage < 2 => Err("a buffer copy (VICTORY_CARD_STEPS=2 does it on the card)"),
+        Does::Copy { .. } if stage < 2 => Err(BUFFER_COPY),
         Does::Fill { to: false, .. } => Err("a fill of memory the card cannot be given the bytes of"),
         _ => Ok(()),
     };
@@ -1047,7 +1092,15 @@ impl Host {
             return Err(PLACED_READER);
         }
         let mut served = Vec::new();
-        let chosen = plan_with(&does, stage(), placed_order() || by_source || serve, serve, &mut None, &mut served)?;
+        let chosen = match plan_with(&does, stage(), placed_order() || by_source || serve, serve, &mut None, &mut served) {
+            Ok(chosen) => chosen,
+            Err(why) => {
+                if why == BUFFER_COPY {
+                    place_ahead(&does);
+                }
+                return Err(why);
+            }
+        };
         if chosen.is_empty() && served.is_empty() {
             return Ok(None);
         }
@@ -1327,6 +1380,13 @@ pub(super) fn log(frames: f64) {
         d[4],
         d[5],
     );
+    let ahead = PLACED_AHEAD.swap(0, Ordering::Relaxed);
+    if ahead > 0 {
+        tracing::info!(
+            "buffer copies that had a submission refused, their destination given a host copy (done at their place in their list \
+             from the next recording on): {ahead} since the last line"
+        );
+    }
     let served = SERVED.swap(0, Ordering::Relaxed) as f64 / frames;
     if placed_fills() {
         tracing::info!(
@@ -1660,6 +1720,49 @@ mod tests {
         assert!(plan(&[copy(1000, 1050, 100, true)], 2, true, &mut None).is_err());
         assert!(plan(&[taken], 1, true, &mut None).is_err());
         assert!(plan(&[fill(1000, 4, true), copy(1000, 5000, 100, false)], 1, true, &mut None).is_err());
+    }
+
+    /// A buffer copy that has stage 1 refuse its submission, held up itself or
+    /// in the way of a fill that is, gets a host copy of its destination (the
+    /// title's next one is done at its place); one in nobody's way does not.
+    #[test]
+    fn copies_that_had_a_submission_refused_are_placed_from_then_on() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        if host().is_none() {
+            return; // no host GPU
+        }
+        const LEN: usize = 64 << 10;
+        // SAFETY: a fresh allocation for the test, freed at its end.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 4 * LEN, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+        assert!(base != 0);
+        // Four title buffers: the source, the destinations of a copy held up,
+        // of one in a fill's way and of one in nobody's.
+        let [src, held, in_way, apart] = [0, 1, 2, 3].map(|i| base + i * LEN);
+        for (i, at) in [src, held, in_way, apart].into_iter().enumerate() {
+            crate::shadow::register(0x7ace_0000 + i, at as u64, LEN as u64);
+        }
+        let no_copy = |at: usize| crate::shadow::peek(at as u64, 256).is_none();
+        assert!(no_copy(held) && no_copy(in_way) && no_copy(apart));
+
+        // Held up itself.
+        let does = [copy(held + 512, src, 256, true), copy(apart, src + 1024, 256, false)];
+        assert_eq!(plan(&does, 1, true, &mut None), Err(BUFFER_COPY));
+        place_ahead(&does);
+        assert!(!no_copy(held + 512), "the destination of the copy held up");
+        assert!(no_copy(apart), "a copy in nobody's way");
+
+        // In the way of a fill that is held up: it writes what the fill reads.
+        let does = [fill(in_way + 256, 64, true), copy(in_way, src, 512, false), copy(apart + 4096, src, 256, false)];
+        assert_eq!(plan(&does, 1, true, &mut None), Err(BUFFER_COPY));
+        place_ahead(&does);
+        assert!(!no_copy(in_way), "the destination of the copy in the fill's way");
+        assert!(no_copy(apart + 4096), "a copy in nobody's way");
+
+        for (i, at) in [src, held, in_way, apart].into_iter().enumerate() {
+            crate::shadow::unregister(0x7ace_0000 + i, at as u64);
+        }
+        // SAFETY: allocated above with `VirtualAlloc`; nothing on the card reads it.
+        unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
     }
 
     #[test]
