@@ -185,6 +185,94 @@ fn waited<T>(_: usize, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// The guards' lock as [`guards`] gives it. In diagnostics builds it counts
+/// how long each place in this file holds it ([`HELD`]): the waits for it are
+/// counted (`WAITS`), and who keeps the others waiting is what to make shorter.
+#[cfg(not(feature = "diagnostics"))]
+type GuardsLock = std::sync::MutexGuard<'static, Guards>;
+
+#[cfg(feature = "diagnostics")]
+struct GuardsLock {
+    g: std::sync::MutexGuard<'static, Guards>,
+    at: &'static std::panic::Location<'static>,
+    since: std::time::Instant,
+}
+
+#[cfg(feature = "diagnostics")]
+impl std::ops::Deref for GuardsLock {
+    type Target = Guards;
+    fn deref(&self) -> &Guards {
+        &self.g
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+impl std::ops::DerefMut for GuardsLock {
+    fn deref_mut(&mut self) -> &mut Guards {
+        &mut self.g
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+impl Drop for GuardsLock {
+    fn drop(&mut self) {
+        let ns = self.since.elapsed().as_nanos() as u64;
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let e = held.get_or_insert_with(Default::default).entry(self.at.line()).or_default();
+        *e = (e.0 + 1, e.1 + ns, e.2.max(ns));
+    }
+}
+
+/// Diagnostics, since the last line: by the line of this file that took the
+/// guards' lock, how often, nanoseconds held in all, and the longest hold.
+#[cfg(feature = "diagnostics")]
+static HELD: Mutex<Option<std::collections::HashMap<u32, (u64, u64, u64)>>> = Mutex::new(None);
+
+/// Diagnostics, since the last line: nanoseconds of [`guard`]'s holds of the
+/// guards' lock in the runtime's views in its books ([`soft_runs`]), in finding
+/// the blocks written, in making them read-only ([`protect_here`]) and in the
+/// other views of their pages ([`cover`]).
+#[cfg(feature = "diagnostics")]
+static HOLD_PARTS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+
+/// Adds the time since `t` to [`HOLD_PARTS`]`[part]`.
+#[cfg(feature = "diagnostics")]
+fn hold_part(part: usize, t: std::time::Instant) {
+    HOLD_PARTS[part].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// [`HELD`], taken, for the log: the places that held the guards' lock longest,
+/// per frame.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn lock_holds(frames: f64) -> String {
+    let parts: Vec<f64> = HOLD_PARTS.iter().map(|p| p.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / 1e6 / frames).collect();
+    let held = HELD.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+    let all: u64 = held.values().map(|e| e.1).sum();
+    let mut held: Vec<_> = held.into_iter().collect();
+    held.sort_unstable_by_key(|(_, e)| std::cmp::Reverse(e.1));
+    let top: Vec<String> = held
+        .iter()
+        .take(10)
+        .map(|(line, (n, ns, most))| {
+            format!("watch.rs:{line} {:.1} ms in {:.0} (longest {:.2} ms)", *ns as f64 / 1e6 / frames, *n as f64 / frames, *most as f64 / 1e6)
+        })
+        .collect();
+    format!(
+        "{:.1} ms a frame in all (of the askings' holds: views in the books {:.2} ms, finding what was written {:.2} ms, \
+         making it read-only {:.2} ms, other views of its pages {:.2} ms, other views of blocks read-only already {:.2} ms; \
+         of all holds: settling faults {:.2} ms, changes of protection of other views and of opened blocks {:.2} ms); {}",
+        all as f64 / 1e6 / frames,
+        parts[0],
+        parts[1],
+        parts[2],
+        parts[3],
+        parts[5],
+        parts[4],
+        parts[6],
+        top.join(", ")
+    )
+}
+
 /// [`WAITS`], taken, for the log: per frame.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn lock_waits(frames: f64) -> String {
@@ -1685,7 +1773,8 @@ pub(crate) fn asks() -> [u64; 13] {
 }
 
 /// The guards' lock, the wait for it counted.
-fn guards_timed() -> std::sync::MutexGuard<'static, Guards> {
+#[track_caller]
+fn guards_timed() -> GuardsLock {
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
     let g = guards();
@@ -1973,14 +2062,27 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
 
 /// The guards' lock, with what faults opened without it settled first
 /// ([`settle`]).
-fn guards() -> std::sync::MutexGuard<'static, Guards> {
-    let mut g = match GUARDS.try_lock() {
+#[track_caller]
+fn guards() -> GuardsLock {
+    let g = match GUARDS.try_lock() {
         Ok(g) => g,
         // (Held by this, whoever panicked with it: not to be asked for again.)
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => waited(3, || GUARDS.lock().unwrap_or_else(|e| e.into_inner())),
     };
+    #[cfg(feature = "diagnostics")]
+    let mut g = GuardsLock {
+        g,
+        at: std::panic::Location::caller(),
+        since: std::time::Instant::now(),
+    };
+    #[cfg(not(feature = "diagnostics"))]
+    let mut g = g;
+    #[cfg(feature = "diagnostics")]
+    let t = std::time::Instant::now();
     settle(&mut g);
+    #[cfg(feature = "diagnostics")]
+    hold_part(4, t);
     g
 }
 
@@ -2235,11 +2337,18 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     }
     let rest = rest();
     let mut g = guards_timed();
+    #[cfg(feature = "diagnostics")]
+    let t = std::time::Instant::now();
     // Read under the lock: a view made real meanwhile (`title_memory_made_real`, which
     // opens it under this lock) must not be taken as still soft, guarded with no protection.
     let soft = soft_runs(first * BLOCK, (last - first) * BLOCK);
     #[cfg(feature = "diagnostics")]
-    tally(4, 1);
+    {
+        tally(4, 1);
+        HOLD_PARTS[0].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(feature = "diagnostics")]
+    let t = std::time::Instant::now();
     for &(block, view) in &came {
         if g.absent.remove(block) && !view {
             g.foreign.insert(block);
@@ -2253,6 +2362,8 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
         let known = (g.clean.word(word) & !BESIDE.word(word) | g.absent.word(word)) & !OPENING.word(word) & !TOLD.word(word);
         written.extend(BitsOf(!known & in_word(word * 64, first, last)).map(|bit| word * 64 + bit));
     }
+    #[cfg(feature = "diagnostics")]
+    HOLD_PARTS[1].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     let mut run: Option<(usize, usize)> = None;
     for &block in &written {
         if let Some((from, to)) = run
@@ -2288,7 +2399,12 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
             if g.clean.contains(block) {
                 continue;
             }
-            if cover(&mut g, block, block + 1) {
+            #[cfg(feature = "diagnostics")]
+            let t = std::time::Instant::now();
+            let covered = cover(&mut g, block, block + 1);
+            #[cfg(feature = "diagnostics")]
+            hold_part(5, t);
+            if covered {
                 g.clean.insert(block);
             }
         } else if !g.foreign.contains(&block) && !g.left_alone(block) && !g.rests(block, rest) {
@@ -2359,8 +2475,17 @@ fn is_view(start: usize, end: usize) -> bool {
 fn protect(g: &mut Guards, from: usize, to: usize, soft: &[(usize, usize)]) {
     #[cfg(feature = "diagnostics")]
     crate::faultbook::note(crate::faultbook::What::Taken, from, to, 0);
+    #[cfg(feature = "diagnostics")]
+    let t = std::time::Instant::now();
     protect_here(g, from, to, soft);
+    #[cfg(feature = "diagnostics")]
+    let t = {
+        HOLD_PARTS[2].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        std::time::Instant::now()
+    };
     cover(g, from, to);
+    #[cfg(feature = "diagnostics")]
+    HOLD_PARTS[3].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Views of one page past which its views are not guarded together.
@@ -2454,6 +2579,7 @@ fn protect_alias(g: &mut Guards, block: usize) -> bool {
     {
         tally(5, 1);
         tally(8, started.elapsed().as_nanos() as u64);
+        hold_part(6, started);
     }
     if done && matches!(old, PAGE_READWRITE | PAGE_READONLY) {
         g.protected.insert(block);
@@ -2628,6 +2754,7 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
     #[cfg(feature = "diagnostics")]
     if !blocks.is_empty() {
         tally(8, started.elapsed().as_nanos() as u64);
+        hold_part(6, started);
     }
 }
 
@@ -3127,7 +3254,8 @@ fn allocation_end(at: usize, inside: usize) -> usize {
 
 /// Tells what keeps track of what title memory shows; the guards, with no
 /// block of the range known unmapped.
-fn title_memory_changed(at: usize, len: usize) -> std::sync::MutexGuard<'static, Guards> {
+#[track_caller]
+fn title_memory_changed(at: usize, len: usize) -> GuardsLock {
     // A placed texture there arrives, goes or changes with no descriptor
     // written.
     crate::descriptor::host::remapped(at, len);
