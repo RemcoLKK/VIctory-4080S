@@ -1356,6 +1356,22 @@ fn take_movie_plane_at(frame: u64, now_ms: u64) -> bool {
     active
 }
 
+/// Whether a present that [`take_movie_plane`] classes as a movie keeps DLSS
+/// Frame Generation off even when an upscaled scene was submitted for it
+/// (`VICTORY_FG_MOVIE_OVER_SCENE=1`; off by default).
+///
+/// A movie shown on its own (an intro, a loading video) has no upscaled scene
+/// behind it, and frame generation is off for such a present anyway: it needs
+/// the frame's upscaling. With one, what Bink decodes is a video in the world
+/// (a screen, a phone, a billboard), and the scene is what is shown. Held off
+/// for those, frame generation stayed off for as long as such a video played:
+/// a session of 2026-11-29 had "1 still open", some 143 Bink signs and 15 of 15
+/// presents held off every second, with one DLSS upscaling a frame, and frame
+/// generation ran only in the stretches between such videos.
+fn movie_over_scene_holds() -> bool {
+    crate::asked_for!("VICTORY_FG_MOVIE_OVER_SCENE")
+}
+
 /// A texture frame generation reads at the present, and the state it is in
 /// then: a title texture's host copy (in the state the lists submitted so
 /// far left it in), or one of the check's ([`check`]) in a fixed state.
@@ -1996,8 +2012,10 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>, video: bool) -> Opt
             "DLSS Frame Generation: first frame with depth and motion vectors tagged"
         );
         // A movie plane was recorded for this present: the tags are kept in
-        // step, but generation must not interpolate the black bars.
-        if video { false } else { code == 0 }
+        // step, but generation must not interpolate the black bars. Only
+        // where that is asked ([`movie_over_scene_holds`]): this present has
+        // an upscaled scene, so what Bink is decoding is a video in the world.
+        if video && movie_over_scene_holds() { false } else { code == 0 }
     } else {
         if calls.framegen_on {
             // No upscaling this frame (a menu, a load): what was tagged may
