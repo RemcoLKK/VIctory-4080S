@@ -71,7 +71,9 @@ not known.
 Soak runs with stores beside the guards and the frame generation fix: 4, 8, 8 and 8
 minutes of camera turning in the world (one of the 8-minute runs the plain release build
 of `experiments`, the others the diagnostics build), no frame over 150 ms after the load
-but one of 196 ms, no device loss, no error (16.1-19.3 frames a second).
+but one of 196 ms, no device loss, no error (16.1-19.3 frames a second). Last, the plain
+release build of the branch as committed, the user's command line, 6 minutes turning: 20.5
+frames a second, no frame over 100 ms in the world, no error.
 
 Together (two-switch A/B over 6 minutes, `experiments` as committed against `main`'s
 behaviour): **+5.1% frames (±0.34%), better in 9 of 9 phase pairs, median -2.8 ms, p90
