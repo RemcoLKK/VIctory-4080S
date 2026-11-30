@@ -72,7 +72,7 @@ bindings file keeps the gamepad pictures.
   SDK, `D3D12Core.dll`, about 22 MB from nuget.org). It goes into a `D3D12`
   folder beside `victory.exe`. `victory.exe get-d3d12` does the same by hand,
   `Get-D3D12.cmd` does it for a build of your own (into `target\release\D3D12`),
-  and `scripts\play-foxhound.ps1` (with `play-nvidia.ps1` and `PLAY_FRAMEGEN.cmd`)
+  and `scripts\play-nvidia.ps1` (and `PLAY_FRAMEGEN.cmd`)
   runs it when that folder is missing and no device runs shader model 6.6.
   The file is checked against Microsoft's signature and the tested SHA-256.
   Windows 11 keeps using its own runtime. A `D3D12` folder that is already
@@ -114,7 +114,7 @@ bindings file keeps the gamepad pictures.
   checked against the SHA-256 its author published) into
   `%LOCALAPPDATA%\victory\mfg-unlocker`, and every start loads it. Nothing is
   renamed or copied. The script launcher loads it too
-  (`scripts\play-foxhound.ps1`, and Steam through it): before, only
+  (`scripts\play-nvidia.ps1`, and Steam through it): before, only
   `victory play` did, so a start from the script carried the switch and no mod.
   What it unlocks is DLSS frame generation, so **DLSS has to be on and FRAME
   GENERATION at 2X or more**; with frame generation off, or FSR 3 picked, the
@@ -155,8 +155,9 @@ on the `host device on the card` line in the play log to see which GPU it chose.
 
 In F1, **CONTROLS** selects Auto, Keyboard, Gamepad, or DualSense (Native). Save and restart to apply it. Auto keeps the mixed input behavior. Keyboard uses keyboard gamepad emulation. Mouse capture remains a separate setting for Auto and Keyboard. Gamepad accepts XInput and uses native Sony HID when XInput is unavailable. DualSense (Native) reads the original DualSense and DualSense Edge over USB or Bluetooth, even if a virtual XInput pad is present.
 
-- **F1** brings up the settings menu (arrow keys pick and change, Enter does
-  it): DLSS, frame generation, frame rate cap, `VEHICLE AUTO-CENTER`, and more.
+- **F1** brings up the settings menu (arrow keys + Enter, or mouse hover,
+  left-click `<`/`>`/actions, right-click back/close, and scroll wheel): DLSS,
+  frame generation, frame rate cap, `VEHICLE AUTO-CENTER`, and more.
 - For controller navigation in F1, set `VICTORY_MENU_PAD=menu` before
   launch. Open F1 with the keyboard or a spare controller button mapped
   to F1 in your input software. On the physical pad in slot 0, D-pad
@@ -202,7 +203,14 @@ In F1, **CONTROLS** selects Auto, Keyboard, Gamepad, or DualSense (Native). Save
   - **Camera & menus**: raw mouse deltas drive 1:1 camera radians with native
     ADS/zoom scaling, and automatically release/restore the cursor on the Pause
     menu, Map, Shop/Modal UI, and the **F1** overlay (click back in to re-lock
-    without firing).
+    without firing or aiming).
+  - **World Map (`VICTORY_MENU_MOUSE=1` by default)**: drag with `LMB` (past
+    4 px threshold) or `MMB` for 1:1 cursor-anchored panning, `LMB` click =
+    `A` (select / waypoint), `MMB` click = `X`, `RMB` = `B` (back), wheel =
+    native cursor-pivot zoom in/out, `Mouse4`/`Mouse5` = `LB`/`RB` tabs.
+  - **In-game menus (`VICTORY_MENU_MOUSE=1` by default)**: hover mouse to
+    select menu items, `LMB` = `A` (select), `RMB` = `B` (back), scroll wheel =
+    fast D-pad `Up` / `Down`, `Mouse4`/`Mouse5` = `LB` / `RB` tabs.
   - **On foot / aircraft**: `WASD` move/pitch, `LMB` = RT (fire), `RMB` = LT
     (aim), `MMB` / `H` / `Ctrl` = R3, `Shift` / `F` = L3, `Space` / `Enter` = A,
     `R` / `Backspace` = B, `X` / `Y`, `Q` = LB, `E` = RB, `Esc` = Menu,
@@ -217,10 +225,11 @@ In F1, **CONTROLS** selects Auto, Keyboard, Gamepad, or DualSense (Native). Save
     (look behind), and when the radial wheel is closed `RMB` = LB / `LMB` = RB.
   - **Tuning env vars**: `VICTORY_MOUSE_SENS` (default `0.0015`),
     `VICTORY_MOUSE_INVERT_Y=1`, `VICTORY_WHEEL_SENS` (default `0.008`),
-    `VICTORY_WHEEL_SCROLL_INVERT=1`, `VICTORY_VEHICLE_AUTO_CENTER=1`,
-    `VICTORY_NATIVE_MOUSE=0`. With native aiming disabled, the existing
-    **F1 > MOUSE AND KEYBOARD** mode uses the custom keys and sensitivity in
-    `bindings.ini`.
+    `VICTORY_WHEEL_SCROLL_INVERT=1`, `VICTORY_MAP_DRAG_SENS` (default `2.5`),
+    `VICTORY_MAP_DRAG_INVERT=1`, `VICTORY_MENU_MOUSE=0`,
+    `VICTORY_VEHICLE_AUTO_CENTER=1`, `VICTORY_NATIVE_MOUSE=0`. With native
+    aiming disabled, the existing **F1 > MOUSE AND KEYBOARD** mode uses the
+    custom keys and sensitivity in `bindings.ini`.
 
 **Building it yourself instead**
 
@@ -240,45 +249,27 @@ first start builds the layer, which takes a few minutes.
 
 **Starting it through Steam (controller support)**
 
-Steam's *Add a Non-Steam Game* browser lists `.exe` files only, so
-`play-foxhound.ps1` cannot be picked there — and a game started outside Steam
-gets neither Steam's overlay nor Steam Input, which is what a Stadia controller
-needs (over Bluetooth it is a generic HID pad, not XInput, and Steam Input is
-what turns it into the virtual Xbox pad the title reads).
+A game started outside Steam gets neither Steam's overlay nor Steam Input,
+which is what a Stadia controller needs (over Bluetooth it is a generic HID
+pad, not XInput, and Steam Input is what turns it into the virtual Xbox pad the
+title reads). Steam starts `victory.exe` itself:
 
-`scripts\play-foxhound.exe` is that script as a program Steam takes: it starts
-Windows PowerShell with `play-foxhound.ps1` beside it and hands every argument
-on, so the launch options are the script's own.
+1. Steam, **Games → Add a Non-Steam Game → Browse** → your `victory.exe`
+   (`target\release\victory.exe` after a build, or the release's), then
+   **Add Selected Programs**. Rename it if you like (right-click, Properties).
 
-1. Build it once (Rust is needed for this repository anyway):
-
-   ```powershell
-   scripts\build-steam-launcher.cmd
-   ```
-
-2. Steam, **Games → Add a Non-Steam Game → Browse** → the
-   `scripts\play-foxhound.exe` that step 1 built, then **Add Selected
-   Programs**. Rename it if you like (right-click, Properties).
-
-3. Right-click it, **Properties → Launch Options**, and put the path of **your
-   own** `game_scarlett_master.exe` there — nothing else:
+2. Right-click it, **Properties → Launch Options**, and put `play` and the path
+   of **your own** `game_scarlett_master.exe` there:
 
    ```
-   "D:\Games\MyDump\game_scarlett_master.exe"
+   play "D:\Games\MyDump\game_scarlett_master.exe"
    ```
 
-   A first argument that is not a switch is taken as the title and gets `-Exe`
-   in front of it; the script's options work as well, e.g.
-   `"D:\Games\MyDump\game_scarlett_master.exe" -FrameGen -Dlss balanced`.
-   Or write the same lines into `scripts\play-args.txt` (one argument a line,
-   `#` for comments) and leave the launch options empty.
+   Switches go after it as `--set NAME=VALUE`, e.g.
+   `play "D:\Games\MyDump\game_scarlett_master.exe" --set VICTORY_AMBIENT=0.8`.
+   A `victory.exe` beside `game_scarlett_master.exe` needs no launch options.
 
-   Switches the script takes through `-More` work here too, as `NAME=VALUE`
-   (a hashtable cannot be written on a command line): several of them
-   comma-separated, in one argument —
-   `-More VICTORY_GAMEPAD_LOG=1,VICTORY_AMBIENT=0.8`. `NAME=` unsets a switch.
-
-4. Controllers: Steam, **Settings → Controller** — turn on **Steam Input for
+3. Controllers: Steam, **Settings → Controller** — turn on **Steam Input for
    Xbox/PlayStation controllers** and **Generic Gamepad Configuration Support**
    (a Stadia controller is a generic pad, so that second one is what makes
    Steam Input answer for it). Start the game from Steam and, in its controller
@@ -290,7 +281,7 @@ on, so the launch options are the script's own.
    and check under Settings → Controller that Steam lists it.
 
    If nothing answers in the game, start it once with
-   `... -More VICTORY_GAMEPAD_LOG=1`: the log
+   `... --set VICTORY_GAMEPAD_LOG=1`: the log
    (`%LOCALAPPDATA%\victory\logs`, the file the console names on its `Log:`
    line) then says, per pad slot, which XInput path answered and what the pad
    sent, or that no pad answered it at all.
@@ -448,7 +439,7 @@ On 2026-11-26 this fork moved onto
 twice the frame rate of what this fork had, at a higher resolution, so its
 tree is now this one's, with its history kept, and this fork's own additions
 are on top. What foxhound is and how it got there is in its own README, kept as
-[docs/README-foxhound.md](docs/README-foxhound.md); its measurements are in
+[docs/README-nvidia.md](docs/README-nvidia.md); its measurements are in
 [docs/findings.md](docs/findings.md).
 
 What foxhound brings:
@@ -531,8 +522,7 @@ are saved beside them; this repository does not carry them and may not. Nothing
 is downloaded unless you run that file; `VICTORY_STREAMLINE_DIR` names another
 folder if you have the Streamline SDK already.
 
-`scripts\play-nvidia.ps1` is `scripts\play-foxhound.ps1` under the name this
-fork has always had; its options:
+`scripts\play-nvidia.ps1` is the launcher for a build of your own; its options:
 
 | Option | What |
 |---|---|
@@ -547,7 +537,7 @@ fork has always had; its options:
 | `-Preload` | every shader and the pipelines of earlier runs made before the game starts (once per build or driver; what is done is kept), with a progress window over the title's own splash screen: the step, how far it is, about how long is left, and Skip (or Esc) to start the game at once |
 | `-Splash <file or URL>` / `-NoPreloadWindow` | another picture behind the preload's window (a URL is fetched once into `%LOCALAPPDATA%\victory\splash`) / the preload's progress in the console only |
 | `-Build diag` | the diagnostics build (slower; captures, timelines, recording time in the F3 panel) |
-| `-More @{VICTORY_X='1'}`, `-More VICTORY_X=1` | add or override any switch (the second form where a hashtable cannot be written: Steam's launch options, `play-args.txt`) |
+| `-More @{VICTORY_X='1'}`, `-More VICTORY_X=1` | add or override any switch (the second form where a hashtable cannot be written: PLAY_FRAMEGEN.cmd) |
 
 The script reads F1 settings from `victory-settings.txt` in `VICTORY_HOME`
 when set, or in the repository folder by default. Rename that file to restore
@@ -568,13 +558,16 @@ to check memory on systems with 32 GB of RAM or GPUs with 8 GB of VRAM.
 
 ## How it works, and the findings
 
-- [docs/README-foxhound.md](docs/README-foxhound.md): foxhound's own README
+- [docs/README-nvidia.md](docs/README-nvidia.md): foxhound's own README
   (set-up by hand, warming up, its switches).
 - [docs/troubleshooting.md](docs/troubleshooting.md): common errors and what
   to do about them.
 - [docs/architecture.md](docs/architecture.md): the layer's parts.
 - [docs/findings.md](docs/findings.md): measurements behind the choices.
 - [docs/dlss.md](docs/dlss.md): DLSS and Frame Generation.
+- [docs/unified-memory-classes.md](docs/unified-memory-classes.md): copy-back
+  by memory class (opt-in switches that skip copying back what the title does
+  not read).
 - [docs/linux-proton.md](docs/linux-proton.md): building on Linux and first
   runs under Proton (experimental).
 - [docs/fork-ray-tracing.md](docs/fork-ray-tracing.md): the title's ray tracing
