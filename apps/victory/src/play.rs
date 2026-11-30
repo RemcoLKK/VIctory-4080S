@@ -58,6 +58,15 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_JOIN_PARTS", "8"),
     ("VICTORY_RELAY", "2"),
     ("VICTORY_RELAY_COPY", "1"),
+    // A submission is sent by a thread of its own while the next is prepared, and the slots its
+    // steps on the card fill are written there too (Biskwit's split, needs RELAY=2, RELAY_COPY=1
+    // and SEND_OWN). With the card no longer the limit the submitting thread is: it worked 26 ms
+    // of a 26.5 ms frame in light scenes and 59 of 71.5 in heavy ones (RTX 4080 SUPER, 88-minute
+    // session, 2026-11-30). Two in-run A/Bs in a still view, 2026-12-01: +3.0% frames (10 of 14
+    // phase pairs) and +6.5% / +6.4% (with and without VICTORY_HEAP_LOOK_QUIET), the submitting
+    // thread's preparing 4-6 ms a frame shorter, no errors. `--set VICTORY_SUBMIT_SPLIT=0` undoes it.
+    ("VICTORY_SUBMIT_SPLIT", "1"),
+    ("VICTORY_OFF_LINE", "1"),
     ("VICTORY_WIDE_BACK", "1"),
     ("VICTORY_CARD_REHASH_RUNS", "1"),
     ("VICTORY_JOIN_COPIES", "1"),

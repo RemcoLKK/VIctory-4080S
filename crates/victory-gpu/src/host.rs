@@ -5277,8 +5277,10 @@ pub(crate) fn off_line() -> bool {
 ///
 /// Ported from Biskwit/VIctory-reloaded (commit d5bd9d8, "perf(host): prepare
 /// a submission while one is sent", GPL-3.0-or-later), where it is on by
-/// default; here it is off until measured on more machines. It was also
-/// carried, off by default, in Keel62155/VIctoryUnified.
+/// default; here it is off unless asked for, and `victory play` asks for it
+/// (with [`off_line`]): +3.0% and +6.5% frames in two in-run A/Bs on an RTX
+/// 4080 SUPER, where the submitting thread was the limit (2026-12-01). It was
+/// also carried, off by default, in Keel62155/VIctoryUnified.
 ///
 /// One thread did both, 45 of a 47 ms frame (timeline split-tl-1), some 7 ms
 /// of it after the submission was prepared: the lists that send to copies

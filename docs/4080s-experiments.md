@@ -186,6 +186,39 @@ The particles' light from local lights is still left out on 32-lane hosts (ce277
 (38c1d10a: indoors 4-8 to 26-31 frames a second on an RTX 5070), which may make leaving
 them out unnecessary; not measured here.
 
+## With `VICTORY_PORT_CONSTANTS` off, the submitting thread is the limit (2026-12-01)
+
+The user's F1 setting `VICTORY_PORT_CONSTANTS=1` left the card reading the title's 185 MB
+graphics heap over the bus and slowed every pass that writes large targets: starts came out
+fast (24.4 frames a second) or slow (20.7) at random. With it off, 26.2-27.2 in the same
+view at every start. The user's next session, 88 minutes in the world: 25.5 frames a second
+(18.4 in the 39 minutes before, with it on), no errors, no device loss.
+
+In that session the submitting thread works nearly the whole frame, so it sets the pace, and
+the card waits for it:
+
+| Frame (median of a second) | Seconds | Submitting thread works | Refreshes of host copies | Card busy |
+|---|---|---|---|---|
+| under 30 ms | 1090 | 25.9 ms | 7.9 ms | 78% |
+| 36-42 ms | 947 | 37.6 ms | 11.3 ms | 76% |
+| 50-60 ms | 839 | 50.2 ms | 18.5 ms | 70% |
+| over 60 ms | 578 | 58.8 ms | 24.1 ms | 64% |
+
+The refreshes grow most: 6,500 to 9,400 a frame, 5,700 to 8,200 of them known to copy nothing.
+A diagnostics run in the same house adds, for all threads: 16.4 ms a frame changing
+protections (416 blocks made read-only, about 39 us each) and 6.2 ms waiting for the guards.
+
+In-run A/Bs, still view in the house, diagnostics build, the user's command line:
+
+| Change | Result |
+|---|---|
+| `VICTORY_SUBMIT_SPLIT=1` with `VICTORY_OFF_LINE=1` (Biskwit's split, now a play default) | +3.0% frames (10 of 14 pairs); again +6.5% and +6.4% (7 and 6 of 10); preparing 4-6 ms a frame shorter; no errors |
+| `VICTORY_HEAP_LOOK_QUIET=1` | +1.8% / +2.2% (6 and 4 of 10): within noise, not taken |
+
+Every A/B of 2026-11-29 and -30 ran with `VICTORY_PORT_CONSTANTS=1` and the card the
+limit: what shortened only the submitting thread could not show then, so those results
+(`SUBMIT_SPLIT` measured neutral among them) may be worth measuring again.
+
 ## Leads not taken here
 
 - Mesh shaders declare their maximum outputs (128 vertices, 128 primitives, about 26 KB a
