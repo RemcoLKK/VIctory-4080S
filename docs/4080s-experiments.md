@@ -38,12 +38,47 @@ and a run's frame time can differ by 15% from the next one in the same view.
 | Submitting thread's core shared instead of its own | Neutral |
 | 6 of the 8 list translators taking work | Neutral (135.9 vs 135.9 frames a phase) |
 | Helpers kept awake 300 µs while a submission is prepared (`VICTORY_PASSES_HOT=300`, default 0) | Neutral (151.9 vs 151.9 frames a phase) |
+| Card meter off (no timestamps and resolve on the ~257 lists a frame) | +1.0% frames (±0.5% standard error), 10 of 14 phase pairs |
+| Landing on 8 threads instead of 4 (`VICTORY_LAND_THREADS`) | Neutral (-0.3% ±0.6%); the merge's wall time hardly changes (4.2 vs 4.6 ms) |
+| Texture read-backs not landed at all (upper bound for landing them faster) | Neutral (-0.6% ±0.3%): the relay's ~15 ms a frame of landing (4-5 ms of it the ocean's texture read-backs, ~20 a frame) is not on the frame's critical path |
+| Sending on a thread of its own (`VICTORY_SUBMIT_SPLIT=1`, with `VICTORY_RELAY_COPY=1`) | Neutral (+0.1% ±0.3%); preparing -1.7 ms a frame |
 | Frame generation's "block no client queues" mode | Neutral (earlier) |
 | Two presents in the line (`VICTORY_SUBMIT_FRAMES=2`) | Same frames, worse pacing (earlier) |
 | Helpers at the submitting thread's priority | Preparing -7%, frame -0.7%; on `main` (ca9a16de) |
 
 Settings, measured the same way: frame generation 6x vs 2x costs 2.3% of the rendered
 frames, 6x vs off 4.5%; DLSS preset M costs nothing against E on this card.
+
+## The long stalls: a hitch, then frame generation's tail
+
+The rare runs of 1-1.5 s frames a minute into the world (2 of 7 runs before, two
+more in today's diagnostics runs) have two parts:
+
+1. The title stands still: no submission at all for 5.3 s in one run and 26.6 s in
+   another (the card 0% busy, "nothing of ours queued"). Cause not found yet.
+2. After a stand of a few seconds, with frame generation on, every fourth frame waits
+   for a while that shrinks by about 0.8 each time: 5.3 s, then 3.6, 2.9, 2.3, 1.9, 1.5,
+   1.2, 0.95, 0.75, 0.56, 0.31 s, about 25 s in all. The card is idle (nvidia-smi 0-1%)
+   with our work queued, and the submitting thread waits in settles for "lists in the
+   air".
+
+Made on purpose (the game's process suspended for 5 s once the world ran, same
+build, same view):
+
+| Run | After the 5 s stand |
+|---|---|
+| Frame generation 6x | 4.2, 3.4, 2.9, 2.4, 1.9, 1.6, 1.3, 1.0, 0.8, 0.6, 0.4, 0.2 s frames, one in four, for 25 s |
+| Frame generation off (`VICTORY_FRAMEGEN=0`) | Nothing: the next frame over 100 ms came 11 s later |
+
+So the tail is frame generation's pacing after a long interval, not the title or the
+layer.
+
+**Fix (branch `experiments`, `hitch_held` in `streamline.rs`):** at a present more than
+250 ms after the one before, frame generation is switched off for two presents and on
+again (resources retained), so its pacing starts afresh. Same test, frame generation 6x
+with the fix: one frame of 5.04 s, then normal frames (the next one over 90 ms came 21 s
+later, at 95 ms). `VICTORY_FG_HITCH_MS=0` turns it off; `VICTORY_FG_HITCH_PRESENTS` sets
+how many presents it holds (2).
 
 ## Leads not taken here
 
@@ -56,8 +91,7 @@ frames, 6x vs off 4.5%; DLSS preset M costs nothing against E on this card.
 - Write guards: about 300 covers a frame re-protect another view of a page the title
   writes every frame (console CPU and GPU mappings of the same memory), about 260
   `VirtualProtect` calls under the guards' lock; only 14% of them are adjacent.
-- Rare stalls of 1-1.5 s about a minute into the world (2 of 7 runs): the card idle with
-  our work queued, after the first binds of pedestrian and skinned pipelines. Not
-  reproduced on demand.
+- The title's own stands of 5-27 s (above): where its threads wait is not known yet.
+  Sampling every thread of the game while frames stop would show it.
 - Resizable BAR: turning it on in the BIOS lets upstream's BAR options run (upstream
   measured 36 to 32 ms a frame in a captured frame).

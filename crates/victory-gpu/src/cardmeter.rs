@@ -112,6 +112,37 @@ pub(crate) fn on() -> bool {
     })
 }
 
+/// One list in this many is timed (`VICTORY_CARD_METER_EVERY`, 8 by
+/// default; 1: every list), and the totals are scaled by it. Two timestamps
+/// and a resolve on each of some 250 lists a frame cost about 1% of the
+/// frames on a 4080 SUPER (in-run A/B, `docs/4080s-experiments.md`).
+fn every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("VICTORY_CARD_METER_EVERY")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|&n: &u64| n >= 1)
+            .unwrap_or(8)
+    })
+}
+
+/// Every list timed after all (`VICTORY_CARD_METER_ALL=1`, as before).
+fn all_lists() -> bool {
+    crate::asked_for!("VICTORY_CARD_METER_ALL")
+}
+
+/// Whether the list begun now is one of those timed ([`every`]).
+fn sampled() -> bool {
+    static BEGUN: AtomicU64 = AtomicU64::new(0);
+    all_lists() || BEGUN.fetch_add(1, Relaxed).is_multiple_of(every())
+}
+
+/// What a sum over timed lists is multiplied by to stand for all of them.
+fn scale() -> f64 {
+    if all_lists() { 1.0 } else { every() as f64 }
+}
+
 fn make() -> Option<Meter> {
     let host = crate::host::host()?;
     let device = &host.device;
@@ -173,6 +204,8 @@ pub(crate) fn line(frames: f64) {
         return;
     }
     let [sync_us, syncs, check_us, checks, lists_us, lists] = [0, 1, 2, 3, 4, 5].map(|i| TOTALS[i].swap(0, Relaxed));
+    // Sums over the timed lists, for all of them.
+    let frames = frames / scale();
     let ms = |us: u64| us as f64 / 1e3 / frames;
     tracing::info!(
         "the card's time per frame by kind of list (card meter, read a second after the frames): {:.1} ms in the title's \
@@ -190,6 +223,15 @@ pub(crate) fn line(frames: f64) {
 /// A list of `kind` begins here: the first timestamp of a pair.
 pub(crate) fn begin(list: &ID3D12GraphicsCommandList, kind: Kind) -> Span {
     if !on() {
+        return Span::NONE;
+    }
+    // Experiment: lists begun while the A/B has this on go untimed (a pair
+    // already begun still gets its end and resolve).
+    #[cfg(any(feature = "diagnostics", feature = "ab"))]
+    if crate::asked_for!("VICTORY_CARD_METER_AB_OFF") {
+        return Span::NONE;
+    }
+    if !sampled() {
         return Span::NONE;
     }
     let mut meter = METER.lock().unwrap_or_else(|e| e.into_inner());
@@ -346,7 +388,8 @@ pub(crate) fn collect() {
     }
     m.frames += 1;
     if m.frames >= 256 {
-        let frames = m.frames as f64;
+        // Sums over the timed lists, for all of them.
+        let frames = m.frames as f64 / scale();
         let mut table: Vec<(String, (u64, u64))> = m.by_name.drain().collect();
         table.sort_by_key(|&(_, (_, us))| std::cmp::Reverse(us));
         let all: u64 = table.iter().map(|&(_, (_, us))| us).sum();

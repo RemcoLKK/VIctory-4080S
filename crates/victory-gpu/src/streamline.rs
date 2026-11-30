@@ -2579,7 +2579,9 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>, video: bool) -> Opt
         set_reflex(functions, wanted != 0);
         calls.reflex_on = wanted != 0;
     }
-    let on = on && wanted != 0;
+    // After a hitch frame generation starts afresh ([`hitch_held`]); asked at every present.
+    let held = hitch_held();
+    let on = on && wanted != 0 && !held;
     let times = if on { wanted } else { 0 };
     if on != calls.framegen_on || times != calls.framegen_times {
         let mut options = abi::DlssgOptions::new(if on { abi::DLSSG_ON } else { abi::DLSSG_OFF });
@@ -2655,6 +2657,50 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>, video: bool) -> Opt
     mark(abi::PRESENT_START);
     spent(T_BEFORE, began);
     Some(Presenting { token, frame })
+}
+
+/// Whether frame generation is held off at this present: at a present more than
+/// `VICTORY_FG_HITCH_MS` (250 by default; 0: never) after the one before, it is off for that
+/// present and the next `VICTORY_FG_HITCH_PRESENTS` - 1 (2 in all by default), then on again.
+///
+/// Frame generation paces the frames it makes by the intervals it has seen. After the title
+/// stood still for 5 s (its process suspended on purpose; 4080 SUPER, 6x, 2026-11-30) every
+/// fourth frame waited behind it for some 25 s: 5.0, 4.2, 3.4, 2.9, 2.4, 1.9, 1.6, 1.3, 1.0,
+/// 0.8, 0.6, 0.4 s, the card idle with our work queued. With frame generation off the same
+/// stand was one frame of 5 s and nothing after it. The rare runs of 1-1.5 s frames a minute
+/// into the world were such tails, behind a stand of the title's own of 5 s.
+fn hitch_held() -> bool {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    static HELD: AtomicU64 = AtomicU64::new(0);
+    static SETTINGS: OnceLock<(u128, u32)> = OnceLock::new();
+    let &(most_ms, presents) = SETTINGS.get_or_init(|| {
+        let ms = std::env::var("VICTORY_FG_HITCH_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(250);
+        let presents = std::env::var("VICTORY_FG_HITCH_PRESENTS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2u32);
+        (ms, presents.max(1))
+    });
+    if most_ms == 0 {
+        return false;
+    }
+    let now = std::time::Instant::now();
+    let before = LAST.lock().unwrap_or_else(|e| e.into_inner()).replace(now);
+    if let Some(before) = before {
+        let gap = now.duration_since(before).as_millis();
+        if gap > most_ms {
+            LEFT.store(presents, Relaxed);
+            let held = HELD.fetch_add(1, Relaxed) + 1;
+            if held <= 16 || held.is_power_of_two() {
+                tracing::info!(gap_ms = gap as u64, presents, held, "DLSS Frame Generation held off after a hitch, to start its pacing afresh (VICTORY_FG_HITCH_MS)");
+            }
+        }
+    }
+    let left = LEFT.load(Relaxed);
+    if left > 0 {
+        LEFT.store(left - 1, Relaxed);
+        true
+    } else {
+        false
+    }
 }
 
 // Since the last frame-rate line, microseconds: on the presenting thread
