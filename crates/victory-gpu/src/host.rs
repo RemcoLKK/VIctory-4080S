@@ -12192,8 +12192,7 @@ fn refresh_front() -> bool {
 /// threads then share what copies. Without it the asking ahead takes all of
 /// them, and each is sifted beside the others' copies.
 fn front_sift() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_FRONT_SIFT"))
+    crate::asked_for!("VICTORY_FRONT_SIFT")
 }
 
 /// [`front_sift`]: the spans that may copy something, in their order.
@@ -12955,8 +12954,7 @@ impl Batch {
 /// is asked for those left only. Without it the asking ahead takes all of
 /// them, and each is sifted beside the others' copies.
 fn flush_sift() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_FLUSH_SIFT"))
+    crate::asked_for!("VICTORY_FLUSH_SIFT")
 }
 
 /// [`flush_sift`]: the refreshes that may copy something, in their order.
