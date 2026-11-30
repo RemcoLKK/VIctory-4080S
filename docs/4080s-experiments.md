@@ -9,6 +9,23 @@ every 10 s and each phase's frames are compared with its neighbours'. Runs are n
 compared with each other: the game's time of day and traffic change between runs,
 and a run's frame time can differ by 15% from the next one in the same view.
 
+## Outcome
+
+Three changes on branch `experiments`, none on `main`:
+
+1. **The long stalls' tail is gone.** After the title stands still for a few seconds,
+   DLSS frame generation's pacing held our queue for about 25 s of shrinking 4-0.2 s
+   frames. Frame generation is now switched off for two presents after any present
+   more than 250 ms late (`hitch_held`, `streamline.rs`). A 5 s stand made on purpose
+   left one 5 s frame and nothing after it.
+2. **The title's faulting stores go in beside the guards** (`VICTORY_STORE_BESIDE=1`,
+   upstream's, now a play default): +3.3% frames.
+3. **The card meter times one list in eight**: +1.4% frames.
+
+Together +5.1% frames (median -2.8 ms) in a still view: about 17 frames a second, not
+25. The title's own stands (5-27 s with no submission at all) remain; their cause is
+not known.
+
 ## What limits the frame
 
 - The card: busy 40-58 ms of a 57-70 ms frame, at full clock and about 100 W. The time
@@ -45,9 +62,15 @@ and a run's frame time can differ by 15% from the next one in the same view.
 | Sending on a thread of its own (`VICTORY_SUBMIT_SPLIT=1`, with `VICTORY_RELAY_COPY=1`) | Neutral (+0.1% ±0.3%); preparing -1.7 ms a frame |
 | **The title's faulting stores done beside the guards (`VICTORY_STORE_BESIDE=1`)** | **+3.3% frames (±0.55%), better in 13 of 14 phase pairs; median -1.8 ms, p90 -2.1 ms; preparing 33.0 to 26.4 ms a frame.** On by default on `experiments` (`play.rs`) |
 | Its `memcpy`/`memmove`/`memset` beside the guards too (`VICTORY_COPY_BESIDE=1`, stores beside on) | Neutral to worse (-0.8% ±0.5%) |
+| `VICTORY_RYZEN_PREP` flipped by the A/B (stores beside on) | No result: the device was lost 17 s into the world, in a phase with it on, after the submitting thread had prepared one submission for 14.7 s. Its buffer-view pass asks each worker for its part (`buffer_slots_of`) on its own, so a flip during a pass can leave slots in no part; whether the switch itself is at fault is not known. Not pursued |
 | Frame generation's "block no client queues" mode | Neutral (earlier) |
 | Two presents in the line (`VICTORY_SUBMIT_FRAMES=2`) | Same frames, worse pacing (earlier) |
 | Helpers at the submitting thread's priority | Preparing -7%, frame -0.7%; on `main` (ca9a16de) |
+
+Soak runs with stores beside the guards and the frame generation fix: 4 minutes (the
+diagnostics build) and 8 minutes (the plain release build of `experiments`) of camera
+turning in the world, no frame over 150 ms after the load, no device loss, no error
+(19.3 frames a second over the 8 minutes).
 
 Together (two-switch A/B over 6 minutes, `experiments` as committed against `main`'s
 behaviour): **+5.1% frames (±0.34%), better in 9 of 9 phase pairs, median -2.8 ms, p90
