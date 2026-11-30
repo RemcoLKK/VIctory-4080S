@@ -889,6 +889,21 @@ fn bury(finished: u64) {
     }
     let count = done.len();
     let drained = timing.map(|_| Instant::now());
+    // The references go on a thread of their own ([`graveyard`]); let go of
+    // here when there is none, or it is behind.
+    let done = match graveyard() {
+        Some(send) if !done.is_empty() && GRAVEYARD_BEHIND.load(Ordering::Relaxed) < GRAVEYARD_MOST => {
+            GRAVEYARD_BEHIND.fetch_add(1, Ordering::Relaxed);
+            match send.send(done) {
+                Ok(()) => Vec::new(),
+                Err(std::sync::mpsc::SendError(done)) => {
+                    GRAVEYARD_BEHIND.fetch_sub(1, Ordering::Relaxed);
+                    done
+                }
+            }
+        }
+        _ => done,
+    };
     drop(done);
     if let (Some(start), Some(lock_time), Some(drained)) = (timing, lock_time, drained) {
         let total = start.elapsed();
@@ -905,6 +920,59 @@ fn bury(finished: u64) {
             );
         }
     }
+}
+
+/// Batches handed to [`graveyard`] that it has not let go of yet.
+static GRAVEYARD_BEHIND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Past this many batches behind, [`bury`] lets go of its own again.
+const GRAVEYARD_MOST: usize = 64;
+
+/// The thread that lets go of what [`bury`] took out of [`RETIRED`]
+/// (`VICTORY_GRAVEYARD=0`: the thread that buries does, as before).
+///
+/// Why: the relay lands the card's results and tells the title, and it is
+/// the thread that buries. Each time it let go of some 74,000 references at
+/// once (the descriptor slots' old resources, 20,000 a frame), 7.8 ms a
+/// time, 6.5 of them in the releases (each a cold reference count), up to
+/// 62 ms; 999 of them over 5 ms in 90 s of play (RTX 4080 SUPER, Series S
+/// image, 2026-11-30): the landings' unexplained "rest" of 15-17 ms a frame.
+/// Here they go later and on another thread, never sooner: what a running
+/// submission may use is still kept until it has finished.
+fn graveyard() -> Option<&'static std::sync::mpsc::Sender<Vec<(u64, Retired)>>> {
+    static SEND: OnceLock<Option<std::sync::mpsc::Sender<Vec<(u64, Retired)>>>> = OnceLock::new();
+    if !crate::toggled!("VICTORY_GRAVEYARD") {
+        return None;
+    }
+    SEND.get_or_init(|| {
+        let (send, receive) = std::sync::mpsc::channel::<Vec<(u64, Retired)>>();
+        let spawned = std::thread::Builder::new().name("victory-graveyard".to_owned()).spawn(move || {
+            crate::cores::keep_off_the_frames_cores("victory-graveyard");
+            for batch in receive {
+                let timing = relay_timing().then(Instant::now);
+                let count = batch.len();
+                drop(batch);
+                GRAVEYARD_BEHIND.fetch_sub(1, Ordering::Relaxed);
+                if let Some(start) = timing
+                    && start.elapsed() >= Duration::from_millis(5)
+                {
+                    tracing::info!(
+                        objects = count,
+                        release_us = start.elapsed().as_micros() as u64,
+                        behind = GRAVEYARD_BEHIND.load(Ordering::Relaxed),
+                        "slow release on the graveyard thread"
+                    );
+                }
+            }
+        });
+        match spawned {
+            Ok(_) => Some(send),
+            Err(error) => {
+                tracing::warn!(%error, "no graveyard thread: retired objects are let go where they are buried");
+                None
+            }
+        }
+    })
+    .as_ref()
 }
 
 /// Objects [`retire`] dropped at once (no submission was running) and
