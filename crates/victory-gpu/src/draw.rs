@@ -546,6 +546,22 @@ pub(crate) fn batches() -> u8 {
     })
 }
 
+/// The particles' light from local lights (`ptx_prerender:ptfx_CS_lightAtlas_Sprite` and
+/// `_Trail`, GTA VI 1.0.2.1), left out on a host of 32-lane waves
+/// ([`State::particle_light_left_out`]; `VICTORY_PARTICLE_LIGHT=1`: run).
+///
+/// Programs of one 64-lane wave a group that such a host runs only in the wave-wide form
+/// (`victory_shader::emit`, since upstream 9bba2a20 of 2026-11-28; before it they did not
+/// translate and their dispatches were dropped). In that form they are 4,391 and 4,241 DXIL
+/// operations with 154 and 160 texture reads, where the console's program reads 48. In a play
+/// session (RTX 4080 SUPER, Series S image, 2026-11-30) the list holding them took 37.6 and
+/// 65.4 ms of the card a frame over 256 frames where many particles were lit (the card 100%
+/// busy, 6.5 fps; 17 ms in all elsewhere), and a timing run had one dispatch of 52 ms. Left
+/// out, the particles keep the sun's and the sky's light (`_NonLocalLights_Sprite` and
+/// `_Trail`, which translate as they are), without that of lamps and fires: as before the
+/// wave-wide form.
+const PARTICLE_LOCAL_LIGHT: [&str; 2] = ["2561af9577c47289", "c06aa62112ffba4c"];
+
 /// Whether a full wait (a title barrier on buffers, a pipeline sync or
 /// barrier group, the wait before a clamp or a batch of clamps) is left out
 /// when nothing that writes was recorded in the list since the last one
@@ -4724,6 +4740,10 @@ impl State {
         if self.sky_miss_left_out(p) {
             return;
         }
+        if self.particle_light_left_out(p) {
+            once!("the particles' light from local lights left out on a host of 32-lane waves (VICTORY_PARTICLE_LIGHT=1 runs it)");
+            return;
+        }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             // A stage of the structure builder that cannot be bound is a
@@ -4803,6 +4823,14 @@ impl State {
         !*KEEP.get_or_init(|| crate::switch::on("VICTORY_RAYMISS_KEEP"))
             && p.stages.first().and_then(|s| s.shader.ambient) == Some(crate::ambient::Role::Miss)
             && matches!(self.miss_layer(p), crate::ambient::MISS_OPAQUE | crate::ambient::MISS_ALPHA)
+    }
+
+    /// Whether a dispatch of `p` is the particles' light from local lights, left out on a host
+    /// of 32-lane waves ([`PARTICLE_LOCAL_LIGHT`]; `VICTORY_PARTICLE_LIGHT=1`: run).
+    fn particle_light_left_out(&self, p: &HostPipeline) -> bool {
+        !crate::asked_for!("VICTORY_PARTICLE_LIGHT")
+            && victory_shader::emit::host_settings()[0] == 32
+            && p.stages.first().is_some_and(|s| PARTICLE_LOCAL_LIGHT.contains(&s.shader.hash.as_str()))
     }
 
     /// The stand-in for the indirect light after a dispatch of `p`
@@ -6553,6 +6581,10 @@ impl State {
         };
         if kind == DISPATCH && self.sky_miss_left_out(p) {
             once!("reflections' miss program left out for opaque and transparent surfaces (VICTORY_RAYMISS_KEEP=1 runs it)");
+            return false;
+        }
+        if kind == DISPATCH && self.particle_light_left_out(p) {
+            once!("the particles' light from local lights left out on a host of 32-lane waves (VICTORY_PARTICLE_LIGHT=1 runs it)");
             return false;
         }
         // Indirect rectangles (the title's tiled lighting, 256
