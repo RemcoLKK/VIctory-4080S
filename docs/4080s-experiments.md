@@ -115,6 +115,11 @@ A 1.5 s stand the same way: with the fix off (`VICTORY_FG_HITCH_MS=0`), 1.55, 1.
 1.01, 0.80, 0.60, 0.40, 0.20 s frames over 7 s; with it on, the one 1.54 s frame and
 nothing after it.
 
+Seen once in ten runs with the fix (the last soak): during the load into the world,
+Streamline logged "Failed to find global tag" for depth and motion vectors five times
+in 7 s, while frame generation stayed on over frames the title drew without its
+upscaling. The fix only ever holds frame generation off; the other nine runs had none.
+
 ## Leads not taken here
 
 - Mesh shaders declare their maximum outputs (128 vertices, 128 primitives, about 26 KB a
