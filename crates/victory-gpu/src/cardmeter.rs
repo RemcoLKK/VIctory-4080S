@@ -21,8 +21,8 @@
 //!
 //! On by default in every build, diagnostics or not (it is the card's time by kind of list that
 //! `VICTORY_GPU_TIMING` cannot give without changing the frame); `VICTORY_CARD_METER=0` turns it off. Two
-//! queries and a resolve a list. The frame-rate line is followed by the
-//! per-kind totals ([`line`]).
+//! queries and a resolve on one list in eight ([`every`]), the totals scaled
+//! up. The frame-rate line is followed by the per-kind totals ([`line`]).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -223,12 +223,6 @@ pub(crate) fn line(frames: f64) {
 /// A list of `kind` begins here: the first timestamp of a pair.
 pub(crate) fn begin(list: &ID3D12GraphicsCommandList, kind: Kind) -> Span {
     if !on() {
-        return Span::NONE;
-    }
-    // Experiment: lists begun while the A/B has this on go untimed (a pair
-    // already begun still gets its end and resolve).
-    #[cfg(any(feature = "diagnostics", feature = "ab"))]
-    if crate::asked_for!("VICTORY_CARD_METER_AB_OFF") {
         return Span::NONE;
     }
     if !sampled() {

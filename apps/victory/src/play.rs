@@ -82,6 +82,11 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_WC_NO_BACK_MIN_KB", "1024"),
     // The title's page-mapping copies kept without Windows views
     ("VICTORY_SOFT_VIEWS", "copies"),
+    // The title's stores that fault on a guarded block are done through our own view and the
+    // guard stays (in-run A/B, RTX 4080 SUPER, 2026-11-30: +3.3% frames, 13 of 14 phase pairs,
+    // preparing 33.0 to 26.4 ms a frame). Its memcpy beside the guards too
+    // (`VICTORY_COPY_BESIDE`) added nothing on top (-0.8%).
+    ("VICTORY_STORE_BESIDE", "1"),
     // Textures
     ("VICTORY_TEXTURE_POOL", "1"),
     ("VICTORY_RIPE_BLOCKS", "0"),

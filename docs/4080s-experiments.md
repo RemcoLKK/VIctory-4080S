@@ -39,9 +39,12 @@ and a run's frame time can differ by 15% from the next one in the same view.
 | 6 of the 8 list translators taking work | Neutral (135.9 vs 135.9 frames a phase) |
 | Helpers kept awake 300 µs while a submission is prepared (`VICTORY_PASSES_HOT=300`, default 0) | Neutral (151.9 vs 151.9 frames a phase) |
 | Card meter off (no timestamps and resolve on the ~257 lists a frame) | +1.0% frames (±0.5% standard error), 10 of 14 phase pairs |
+| Card meter timing one list in eight (`VICTORY_CARD_METER_EVERY`, on `experiments`) against every list | +1.4% frames (±0.35%), better in 14 of 14 phase pairs |
 | Landing on 8 threads instead of 4 (`VICTORY_LAND_THREADS`) | Neutral (-0.3% ±0.6%); the merge's wall time hardly changes (4.2 vs 4.6 ms) |
 | Texture read-backs not landed at all (upper bound for landing them faster) | Neutral (-0.6% ±0.3%): the relay's ~15 ms a frame of landing (4-5 ms of it the ocean's texture read-backs, ~20 a frame) is not on the frame's critical path |
 | Sending on a thread of its own (`VICTORY_SUBMIT_SPLIT=1`, with `VICTORY_RELAY_COPY=1`) | Neutral (+0.1% ±0.3%); preparing -1.7 ms a frame |
+| **The title's faulting stores done beside the guards (`VICTORY_STORE_BESIDE=1`)** | **+3.3% frames (±0.55%), better in 13 of 14 phase pairs; median -1.8 ms, p90 -2.1 ms; preparing 33.0 to 26.4 ms a frame.** On by default on `experiments` (`play.rs`) |
+| Its `memcpy`/`memmove`/`memset` beside the guards too (`VICTORY_COPY_BESIDE=1`, stores beside on) | Neutral to worse (-0.8% ±0.5%) |
 | Frame generation's "block no client queues" mode | Neutral (earlier) |
 | Two presents in the line (`VICTORY_SUBMIT_FRAMES=2`) | Same frames, worse pacing (earlier) |
 | Helpers at the submitting thread's priority | Preparing -7%, frame -0.7%; on `main` (ca9a16de) |
