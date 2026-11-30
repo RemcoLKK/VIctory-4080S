@@ -49,6 +49,10 @@ and a run's frame time can differ by 15% from the next one in the same view.
 | Two presents in the line (`VICTORY_SUBMIT_FRAMES=2`) | Same frames, worse pacing (earlier) |
 | Helpers at the submitting thread's priority | Preparing -7%, frame -0.7%; on `main` (ca9a16de) |
 
+Together (two-switch A/B over 6 minutes, `experiments` as committed against `main`'s
+behaviour): **+5.1% frames (±0.34%), better in 9 of 9 phase pairs, median -2.8 ms, p90
+-2.9 ms.** In this view that is about 16.5 to 17.3 frames a second, not 25.
+
 Settings, measured the same way: frame generation 6x vs 2x costs 2.3% of the rendered
 frames, 6x vs off 4.5%; DLSS preset M costs nothing against E on this card.
 
