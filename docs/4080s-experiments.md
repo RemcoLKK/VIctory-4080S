@@ -111,6 +111,10 @@ with the fix: one frame of 5.04 s, then normal frames (the next one over 90 ms c
 later, at 95 ms). `VICTORY_FG_HITCH_MS=0` turns it off; `VICTORY_FG_HITCH_PRESENTS` sets
 how many presents it holds (2).
 
+A 1.5 s stand the same way: with the fix off (`VICTORY_FG_HITCH_MS=0`), 1.55, 1.25,
+1.01, 0.80, 0.60, 0.40, 0.20 s frames over 7 s; with it on, the one 1.54 s frame and
+nothing after it.
+
 ## Leads not taken here
 
 - Mesh shaders declare their maximum outputs (128 vertices, 128 primitives, about 26 KB a
