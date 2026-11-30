@@ -78,7 +78,12 @@ pub(crate) unsafe fn rb(list: &ID3D12GraphicsCommandList, barriers: &[D3D12_RESO
         add(CALLS, 1);
         for b in barriers {
             match b.Type {
-                D3D12_RESOURCE_BARRIER_TYPE_TRANSITION => add(TRANSITION, 1),
+                D3D12_RESOURCE_BARRIER_TYPE_TRANSITION => {
+                    add(TRANSITION, 1);
+                    // SAFETY: the type says which member is set.
+                    let t = unsafe { &b.Anonymous.Transition };
+                    *PAIRS.lock().unwrap_or_else(|e| e.into_inner()).entry((t.StateBefore.0 as u32, t.StateAfter.0 as u32)).or_insert(0) += 1;
+                }
                 D3D12_RESOURCE_BARRIER_TYPE_ALIASING => add(ALIASING, 1),
                 D3D12_RESOURCE_BARRIER_TYPE_UAV => {
                     // SAFETY: the type says which member is set.
@@ -262,10 +267,20 @@ impl Drop for Track {
     }
 }
 
+/// Transitions by (state before, state after), since the last line.
+static PAIRS: std::sync::Mutex<std::collections::BTreeMap<(u32, u32), u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 /// The line of the frame-rate report: since the last, per frame.
 pub(crate) fn log(frames: f64) {
     if !on() {
         return;
+    }
+    {
+        let pairs = std::mem::take(&mut *PAIRS.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut top: Vec<((u32, u32), u64)> = pairs.into_iter().collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1));
+        let text: Vec<String> = top.iter().take(14).map(|((a, b), n)| format!("{a:#x}->{b:#x} {:.0}", *n as f64 / frames)).collect();
+        tracing::info!("transitions per frame by state pair (VICTORY_BARRIER_STATS=1): {}", text.join(", "));
     }
     let c: Vec<f64> = COUNT.iter().map(|c| c.swap(0, Relaxed) as f64 / frames).collect();
     let hist = |at: usize| {
