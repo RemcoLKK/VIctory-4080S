@@ -427,6 +427,7 @@ pub(crate) fn keep_submit_core(what: &str) {
     };
     // SAFETY: our own thread.
     unsafe { SetThreadPriority(GetCurrentThread(), prio) };
+    SUBMIT_PRIORITY.store(prio, std::sync::atomic::Ordering::Relaxed);
     let id = SUBMIT_SET.load(std::sync::atomic::Ordering::Acquire);
     if id != 0 {
         let ids = [id];
@@ -555,8 +556,12 @@ fn helpers_raised() -> bool {
 /// A helper's priority ([`helpers_raised`]). [`Self::keep`] is called before
 /// each piece of work; it asks the system only when the switch has changed.
 pub(crate) struct Priority {
-    applied: Option<bool>,
+    applied: Option<i32>,
 }
+
+/// The priority the submitting thread was given ([`keep_submit_core`]); none
+/// yet: `i32::MIN`.
+static SUBMIT_PRIORITY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MIN);
 
 impl Priority {
     pub(crate) fn new() -> Self {
@@ -565,18 +570,34 @@ impl Priority {
         priority
     }
 
+    /// Raised ([`helpers_raised`]), the helpers run at the submitting thread's
+    /// priority where that is above theirs (`VICTORY_HELPERS_AT_SUBMIT`, on
+    /// unless `0`; `VICTORY_AB` can flip it): the highest where it has a core
+    /// alone or the process is placed on one V-Cache CCD. Above normal only,
+    /// they ran level with the title's own threads that ask for above normal
+    /// and with the translating threads, and a helper woken for the
+    /// submitting thread stood "woken, not running yet" for up to 4.8 ms of a
+    /// frame (timeline of 2026-11-30). Measured with `VICTORY_AB` in one run
+    /// (RTX 4080 SUPER, Ryzen 7 5800X3D, a still view in the world, 10 s
+    /// phases, 14 and 15 of them, off / on): preparing 30.7 / 28.6 ms a frame,
+    /// lower in 13 of 14 neighbouring pairs; the frame's median 58.1 / 57.7 ms.
     pub(crate) fn keep(&mut self) {
         use windows_sys::Win32::System::Threading::{
             GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
         };
-        let on = helpers_raised();
-        if self.applied == Some(on) {
+        let priority = if !helpers_raised() {
+            THREAD_PRIORITY_NORMAL
+        } else if crate::toggled!("VICTORY_HELPERS_AT_SUBMIT") {
+            SUBMIT_PRIORITY.load(std::sync::atomic::Ordering::Relaxed).max(THREAD_PRIORITY_ABOVE_NORMAL)
+        } else {
+            THREAD_PRIORITY_ABOVE_NORMAL
+        };
+        if self.applied == Some(priority) {
             return;
         }
-        let priority = if on { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_NORMAL };
         // SAFETY: our own thread.
         unsafe { SetThreadPriority(GetCurrentThread(), priority) };
-        self.applied = Some(on);
+        self.applied = Some(priority);
     }
 }
 
