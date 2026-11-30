@@ -122,6 +122,70 @@ Streamline logged "Failed to find global tag" for depth and motion vectors five 
 in 7 s, while frame generation stayed on over frames the title drew without its
 upscaling. The fix only ever holds frame generation off; the other nine runs had none.
 
+## Upstream 84bd61e2 merged (evening)
+
+On the user's call, upstream's main as of 84bd61e2 (519 commits after 41adb551) went
+into `experiments` (bf975588), and `main` was moved to it. Four files conflicted:
+
+- The helpers' priority (`cores.rs`): a number in `VICTORY_HELPER_PRIORITY` comes first
+  (upstream's), else the submitting thread's priority (`VICTORY_HELPERS_AT_SUBMIT`), else
+  above normal.
+- Retired objects: upstream gave them a thread of its own as well (`victory-bury`). Ours
+  (`victory-graveyard`: off the frame's cores, `VICTORY_GRAVEYARD=0` turns it off) is kept
+  and upstream's is taken out of `bury`.
+- `VICTORY_FLUSH_SIFT` and `VICTORY_FRONT_SIFT`: upstream's versions, now on by default.
+- `list.rs`, `watch.rs`: upstream's, with our vectors' sizes and the diagnostics timer.
+
+Tests: 1,224 pass; two fail as they do on upstream (`bindings_record_no_work`,
+`every_switch_of_the_translator_is_in_the_key`).
+
+What upstream changes for play here:
+
+- New play defaults from upstream's 1440p route bench (15.7 to 17.4-18.4 frames a second
+  there): `VICTORY_CARD_ALL`, `UAV_FOLD`, `WAIT_SHARE`, `QUIET_WAITS`,
+  `TEXTURE_SOFT_MB=3000`, `LAZY_COMPARE_MB=64`, `LAZY_NARROW`, `TABLE_SAME`,
+  `CARD_CPU_FILE`.
+- Every draw waits for its pipeline (`VICTORY_PIPELINE_WAIT_ALL`, on): a hitch the first
+  time a pipeline is needed, instead of things missing from the picture.
+- The shader cache (`shaders` and `pipelines`) is deleted at the first start of a build
+  whose translator differs (`VICTORY_KEEP_OLD_SHADERS=1` keeps it). The preload makes the
+  shaders again (about a minute here), but the driver makes each pipeline when a scene
+  first needs it. The first run after the merge held one frame for 35 s right after the
+  load (175 pipelines being made), then had frames of 0.5-5 s for about two minutes. The
+  second run, in daylight, had 29 frames over 100 ms (up to 0.96 s), each at a pipeline
+  made for the first time. Frame generation's hitch hold (above) fired 17 and 16 times,
+  with no tail after any of them. The driver keeps pipelines by program path: another copy
+  of `victory.exe` makes its own.
+
+Measured with plain release builds, the user's command line and 6 minutes of camera
+turning at the balcony. These are separate runs, not an A/B, and the game's clock carries
+on from run to run (night, then dawn, then day):
+
+| Run | Scene | Frames a second (median) | Frame | Card idle, nothing of ours queued | Title's lists on the card |
+|---|---|---|---|---|---|
+| `experiments` before the merge (f39767f8) | night | 20.6 | 48.5 ms | 10.5 ms | 32.1 ms |
+| Merged, first run (pipelines being made for the first 3 minutes) | night | 24.8 | 40.4 ms | 4.2 ms | 30.0 ms |
+| Merged, second run | day | 15.8 | 63.2 ms | 2.7 ms | 56.1 ms |
+
+In the night view the card's own work is about the same, and it waits for us 6 ms less a
+frame: once the pipelines were made, 24-25 frames a second a minute (the panel showed
+26.4 at the end). In daylight the frame is the card's (96% busy). The two daylight soaks
+before the merge (diagnostics builds) had 42.6 and 50.4 ms of the title's lists on the
+card, against 56.1 ms here, with more people and traffic in this run (8,526 draws a frame
+against 8,128-8,184). That cannot be told apart from the scene without an in-run A/B,
+which two builds cannot have. No errors and no device loss in either run.
+
+The user's own `target\release\victory.exe`, rebuilt from the merged `main`, then had its
+first start: the preload took 2.7 minutes, then the driver made the pipelines for that
+program's path as the scene needed them. Over 3 minutes of turning in daylight: 16.7
+frames a second, 20 frames over 100 ms (up to 1.0 s, at pipelines made for the first
+time), 16 hitch holds with frame generation back on 6x after each, no error.
+
+The particles' light from local lights is still left out on 32-lane hosts (ce277018,
+`VICTORY_PARTICLE_LIGHT=1` runs it). Upstream now runs those programs as local waves
+(38c1d10a: indoors 4-8 to 26-31 frames a second on an RTX 5070), which may make leaving
+them out unnecessary; not measured here.
+
 ## Leads not taken here
 
 - Mesh shaders declare their maximum outputs (128 vertices, 128 primitives, about 26 KB a
