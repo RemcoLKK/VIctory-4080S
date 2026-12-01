@@ -267,6 +267,10 @@ fn early_budgets() -> (u64, u64) {
 ///
 /// 2026-11-28: skin with colour noise like TV static at night.
 fn bake_settle() -> bool {
+    #[cfg(any(feature = "diagnostics", feature = "ab"))]
+    if let Some(on) = crate::ab::pick("VICTORY_BAKE_SETTLE") {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_BAKE_SETTLE").is_none_or(|v| v != "0"))
 }

@@ -698,6 +698,12 @@ static HOT: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::Atom
 /// queue before lists are sent to it ([`before_send`]: on the card). Memory the
 /// CPU maps where it is made is still waited for there.
 fn resident_later() -> bool {
+    // (Safe to change while the title runs: `settle` and `before_send` wait
+    // for what was asked by the counters, whatever this says now.)
+    #[cfg(any(feature = "diagnostics", feature = "ab"))]
+    if let Some(on) = crate::ab::pick("VICTORY_RESIDENT_LATER") {
+        return on;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_RESIDENT_LATER").is_some_and(|v| v == "1"))
 }

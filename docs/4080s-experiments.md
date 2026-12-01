@@ -271,6 +271,31 @@ afresh at 11 us, a quarter of the threads' time in the driver making views). The
 thread: `GetWriteWatch` 13%, copies 11%, the preludes 13%. All threads: about 20 ms a frame
 changing protections for about 400 blocks made read-only again.
 
+### Later that morning: hitches, residency, DLSS modes
+
+- Hitches (20-minute soak, defaults): 55 frames over 100 ms (44 of 1,244 seconds in the
+  world), the worst 265 ms at the world's first pipeline binds; the rest 130-180 ms near
+  first binds of other pipelines, depth textures given their unordered-access twin, decoration
+  bakes and waits for new card memory. No freeze of the title in the 20 minutes.
+- `VICTORY_RESIDENT_LATER=1` (new memory paged in with `EnqueueMakeResident`, the wait moved
+  to its first use): residency waits 42.9 -> 11.9 s in 20 minutes (longest 62.5 -> 19.4 ms),
+  no device loss, but frames -0.2% +-1.1 in an in-run A/B (47 pairs): those waits are not
+  where the frame waits. Off as before; diagnostics builds can A/B it now.
+- `VICTORY_BAKE_SETTLE` (flights settled before a decoration bake reads title memory): one
+  soak showed 20 of 79 bakes followed by a long frame (6 expected by chance), but an in-run
+  A/B showed none either way (29 vs 35 frames over 100 ms in 10 minutes each, frames +0.05%,
+  no colour noise with it off). Left on.
+- Six-core stand-in (affinity 0xFFF, no frame generation), further in-run A/Bs:
+  `VICTORY_CBV_ONCE` -16% (0 of 16 pairs), `VICTORY_ROOT_SAME`, `VICTORY_ROOT_TAILS`,
+  `VICTORY_TEXBACK_SAME` within noise. Full CPU: `VICTORY_SNAP_BESIDE`, `VICTORY_SEND_BESIDE`,
+  `VICTORY_DUE_INDEX`, `VICTORY_SETTLE_UNLOCKED` within noise; `VICTORY_GUARD_HOT=1000`
+  halves the write faults (275 -> 150 a frame, protections 20 -> 5.5 ms) but the preparing
+  goes 36 -> 87 ms (resting blocks count as written at every asking): -55%.
+- DLSS Performance against Ultra Performance (release, bracketed runs, house): 24.8 / 25.3 /
+  24.7 frames a second. The card is not the limit here, so the sharper mode costs about 2%.
+- A palm tree's trunk that pops in and out for a frame near the character is a separate
+  artifact (seen with `SEND_CHANGED` off as well), likely the vegetation culling.
+
 ## Leads not taken here
 
 - Mesh shaders declare their maximum outputs (128 vertices, 128 primitives, about 26 KB a
