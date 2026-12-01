@@ -70,6 +70,8 @@ struct Job {
     ms: u64,
     causes: [u64; 4],
     phase: usize,
+    /// `crate::slottrace`'s frame when it was sent.
+    traced: u64,
 }
 
 /// Read-back buffers not in use.
@@ -199,8 +201,9 @@ pub(crate) fn sent(taken: Taken, flown: u64, frame: u64) {
         flown,
         ms: crate::host::now_ms(),
         causes: crate::descriptor::host::pop_causes(),
-        phase: usize::from(crate::ab::pick("VICTORY_KEEP_SHOWN").unwrap_or(false))
-            + 2 * usize::from(crate::ab::pick("VICTORY_UPLOAD_AHEAD").unwrap_or(false)),
+        // The A/B's first two switches (`VICTORY_AB`), whichever they are.
+        phase: usize::from(crate::ab::on(0)) + 2 * usize::from(crate::ab::on(1)),
+        traced: crate::slottrace::now(),
     };
     let _ = to.send(job);
 }
@@ -222,6 +225,7 @@ struct Picture {
     ms: u64,
     causes: [u64; 4],
     phase: usize,
+    traced: u64,
     rgb: Vec<u8>,
     half: Vec<[i16; 3]>,
     /// Per block: how much it differs from the frame before.
@@ -316,6 +320,7 @@ fn watch(from: &mpsc::Receiver<Job>) {
     let mut seen: [Seen; 4] = Default::default();
     let mut told = crate::host::now_ms();
     let mut sets = 0;
+    let mut calm = 0u64;
     while let Ok(job) = from.recv() {
         while crate::host::submissions().1 < job.flown {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -341,9 +346,9 @@ fn watch(from: &mpsc::Receiver<Job>) {
             last.clear();
         }
         let changed = last.back().map(|p| differ(&p.rgb, &rgb)).unwrap_or_default();
-        let (frame, ms, causes, phase) = (job.frame, job.ms, job.causes, job.phase);
+        let (frame, ms, causes, phase, traced) = (job.frame, job.ms, job.causes, job.phase, job.traced);
         let half = half(&rgb);
-        last.push_back(Picture { frame, ms, causes, phase, rgb, half, changed, saved: false });
+        last.push_back(Picture { frame, ms, causes, phase, traced, rgb, half, changed, saved: false });
         if all && let Some(p) = last.back_mut() {
             save(p);
         }
@@ -368,6 +373,23 @@ fn watch(from: &mpsc::Receiver<Job>) {
                     now.frame,
                     now.ms as f64 / 1e3
                 );
+                // What texture slots met in the frames that made this picture.
+                tracing::info!(
+                    "pop slots: frame {} (trace {}), blips {blips}: {}",
+                    now.frame,
+                    now.traced,
+                    crate::slottrace::told(now.traced.saturating_sub(4), now.traced + 1, 48)
+                );
+            } else {
+                calm += 1;
+                if calm % 25 == 0 {
+                    tracing::info!(
+                        "pop slots, no blip: frame {} (trace {}): {}",
+                        now.frame,
+                        now.traced,
+                        crate::slottrace::told(now.traced.saturating_sub(4), now.traced + 1, 48)
+                    );
+                }
             }
             if (blips > 0 || lone.len() > 1 || steps.is_some_and(|s| s > 2)) && sets < 200 {
                 sets += 1;
@@ -380,7 +402,7 @@ fn watch(from: &mpsc::Receiver<Job>) {
             told = crate::host::now_ms();
             for (n, s) in seen.iter().enumerate().filter(|(_, s)| s.frames > 0) {
                 tracing::info!(
-                    "pop watch, since the start, A/B VICTORY_KEEP_SHOWN {} VICTORY_UPLOAD_AHEAD {}: {} frames, blips in {} of them ({} blocks of 16x16), {} frames whose picture stood still with {} blocks stepped, lone blocks in {} frames ({} blocks)",
+                    "pop watch, since the start, A/B first switch {} second {}: {} frames, blips in {} of them ({} blocks of 16x16), {} frames whose picture stood still with {} blocks stepped, lone blocks in {} frames ({} blocks)",
                     n & 1,
                     n >> 1,
                     s.frames,

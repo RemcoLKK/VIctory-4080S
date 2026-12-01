@@ -6322,7 +6322,7 @@ fn cut_waiting(runs: &[&HostList], parts: &[usize]) -> Option<usize> {
 
 fn cut_waiting_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_CUT_WAITING"))
+    crate::switch::ab_or("VICTORY_CUT_WAITING", &ON)
 }
 
 /// Whether the part `next` can be prepared together with `ahead`, which goes
@@ -6408,7 +6408,7 @@ fn free_cut(runs: &[&HostList]) -> Option<usize> {
 /// in the card's memory), and only read the copies' CPU sides.
 fn snap_beside() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_SNAP_BESIDE"))
+    crate::switch::ab_or("VICTORY_SNAP_BESIDE", &ON)
 }
 
 /// Lists and the order they run in.
@@ -6566,7 +6566,7 @@ pub(crate) fn settle_now(why: usize) {
 /// present or fence wait that settles.
 fn settle_unlocked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SETTLE_UNLOCKED").is_some_and(|v| v == "1"))
+    crate::switch::ab_or("VICTORY_SETTLE_UNLOCKED", &ON)
 }
 
 /// Whether flights that may write pages land before the pages are remapped
@@ -7620,7 +7620,7 @@ fn declare_once() -> bool {
 /// ([`HostList::constants_held`], `VICTORY_CBV_ONCE=1`).
 fn cbv_once() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_CBV_ONCE"))
+    crate::switch::ab_or("VICTORY_CBV_ONCE", &ON)
 }
 
 #[derive(Default)]
@@ -13216,6 +13216,11 @@ static AFTER_SEND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// a submission that waited for flights to land begins another round after
 /// the wait, as the round began there saw what they landed.
 fn heap_sync_first() -> bool {
+    // Diagnostics: see `crate::heap_marks::on`.
+    #[cfg(feature = "diagnostics")]
+    if crate::ab::pick("VICTORY_HEAP_SYNC_LATE") == Some(true) {
+        return false;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::switch::on("VICTORY_HEAP_SYNC_FIRST"))
 }

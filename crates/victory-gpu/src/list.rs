@@ -1178,6 +1178,10 @@ fn wait_shared(list: &crate::host::HostList) -> bool {
 /// the list since our last full wait (as `VICTORY_QUIET_WAITS` for the
 /// title's own). Off by default; the census is counted either way.
 pub(crate) fn uav_fold() -> bool {
+    #[cfg(any(feature = "diagnostics", feature = "ab"))]
+    if let Some(on) = crate::ab::pick("VICTORY_UAV_FOLD") {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("VICTORY_UAV_FOLD").as_deref() == Ok("1"))
 }

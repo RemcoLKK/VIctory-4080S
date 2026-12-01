@@ -215,7 +215,7 @@ thread_local! {
 
 /// A table entry as [`SAME_ENTRIES`] knows it: its handle, the heap, read as
 /// what, the record, the depth target the draw only tests.
-type SameEntry = (u64, usize, ResourceType, [u64; 4], usize);
+type SameEntry = (u64, usize, ResourceType, [u64; 4], usize, (u64, usize));
 
 /// Whether [`State::bring_bake_sources`] synchronously uploads the exact
 /// textures referenced by a decoration bake draw (`VICTORY_BAKE_SOURCES=0`: off).
@@ -3462,7 +3462,7 @@ impl State {
     /// bind the root views the draw before bound.
     fn root_view(&mut self, list: &HostList, address: u64, srv: bool) -> Option<u64> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| crate::switch::on("VICTORY_ROOT_SAME")) {
+        if !crate::switch::ab_or("VICTORY_ROOT_SAME", &ON) {
             return root_view(list, address, srv);
         }
         let key = (address, u64::from(srv));
@@ -3493,7 +3493,7 @@ impl State {
     fn refresh_tail(&mut self, list: &HostList, s: &std::sync::Arc<crate::shadow::Shadow>, address: u64) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let left = s.left(address);
-        if !*ON.get_or_init(|| crate::switch::on("VICTORY_ROOT_TAILS")) {
+        if !crate::switch::ab_or("VICTORY_ROOT_TAILS", &ON) {
             s.refresh(list, address, left);
             return;
         }
@@ -5968,10 +5968,16 @@ impl State {
         crate::copystat::add(crate::copystat::C::TableEntries, 1);
         // The same entry brought up to date in this list for the same
         // reader, with nothing changed in the list since: done already.
+        // With [`table_same_safe`] the key holds what the host slot shows too:
+        // a slot another thread made since (the heap's pass leaving it to
+        // the neutral texture or to what it showed, a flip) is made again
+        // for this draw, as it was before `VICTORY_TABLE_SAME`.
+        let safe = table_same_safe();
         let key: Option<SameEntry> = (table_same() && u.kind != ResourceType::Uav).then(|| {
             // SAFETY: a descriptor slot in title memory.
             let record = unsafe { (handle as *const [u64; 4]).read_unaligned() };
-            (handle, std::ptr::from_ref(heap) as usize, u.kind, record, TESTED_DEPTH.get().0)
+            let shown = if safe { host.shown_state(index) } else { (0, 0) };
+            (handle, std::ptr::from_ref(heap) as usize, u.kind, record, TESTED_DEPTH.get().0, shown)
         });
         if let Some(key) = &key {
             let epoch = list.epoch();
@@ -6028,7 +6034,11 @@ impl State {
                     host.slot_tabled(index);
                 }
             }
-            if let Some(key) = key {
+            if let Some(mut key) = key {
+                // (What the slot shows now that this draw made it.)
+                if safe {
+                    key.5 = host.shown_state(index);
+                }
                 let depth = TESTED_DEPTH.get().1;
                 TESTED_DEPTH.set((depth_before.0, depth_before.1 || depth));
                 // (The epoch as it is now: what this entry changed itself it
@@ -7617,7 +7627,7 @@ fn ready_once() -> bool {
 /// (`VICTORY_SHARED_TABLES=1`; off, each list makes its own, as before).
 fn shared_tables() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_SHARED_TABLES"))
+    crate::switch::ab_or("VICTORY_SHARED_TABLES", &ON)
 }
 
 /// Whether a shared table whose last list has run is kept for the frame's
@@ -7629,7 +7639,7 @@ fn shared_tables() -> bool {
 /// one asked.
 fn park_tables() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_PARK_TABLES"))
+    crate::switch::ab_or("VICTORY_PARK_TABLES", &ON)
 }
 
 /// Whether a table that finds no dynamic slots reads a run another list
@@ -7640,7 +7650,7 @@ fn park_tables() -> bool {
 /// remade, and 4,531 tables were refused.
 fn same_tables() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_SAME_TABLES"))
+    crate::switch::ab_or("VICTORY_SAME_TABLES", &ON)
 }
 
 /// `n` dynamic slots of `host` once the tables parked in the title heap at
@@ -7839,6 +7849,21 @@ impl SharedTables {
 /// same reader with nothing changed in the list since, is left as it is
 /// (`VICTORY_TABLE_SAME=1`; off by default: every entry is gone through again
 /// at every draw). Not entries read as unordered access.
+/// Whether [`table_same`]'s check that an entry is the same also asks what
+/// its host slot shows ([`crate::descriptor::host::HostHeap::shown_state`]):
+/// a slot another thread made since is made again for this draw
+/// (`VICTORY_TABLE_SAME_SAFE=1`; off by default). Measured 2026-12-01: frame
+/// time within noise (-0.9% +-2.7, 16 pairs); written for the character's
+/// skin flicker, which it was not shown to change.
+fn table_same_safe() -> bool {
+    #[cfg(any(feature = "diagnostics", feature = "ab"))]
+    if let Some(on) = crate::ab::pick("VICTORY_TABLE_SAME_SAFE") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TABLE_SAME_SAFE").is_some_and(|v| v == "1"))
+}
+
 fn table_same() -> bool {
     #[cfg(feature = "diagnostics")]
     if let Some(on) = crate::ab::pick("VICTORY_TABLE_SAME") {

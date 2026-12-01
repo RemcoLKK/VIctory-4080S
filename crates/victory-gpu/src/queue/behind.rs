@@ -824,6 +824,11 @@ fn runs_most() -> usize {
 /// (`VICTORY_SUBMIT_FRAMES`; 1: the frame before is sent, this one may not be;
 /// 0: both are).
 fn frames_most() -> usize {
+    // Diagnostics: `VICTORY_SUBMIT_FRAMES2` in an A/B lets two be in it.
+    #[cfg(feature = "diagnostics")]
+    if crate::ab::pick("VICTORY_SUBMIT_FRAMES2") == Some(true) {
+        return 2;
+    }
     static MOST: OnceLock<usize> = OnceLock::new();
     *MOST.get_or_init(|| number("VICTORY_SUBMIT_FRAMES").unwrap_or(1))
 }

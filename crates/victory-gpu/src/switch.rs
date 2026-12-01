@@ -15,6 +15,16 @@ pub(crate) fn on(name: &str) -> bool {
     value_is_on(std::env::var_os(name).as_deref())
 }
 
+/// [`on`], read once into `once`; in an A/B that names it (`VICTORY_AB`,
+/// diagnostics and ab builds), on and off while the title runs.
+pub(crate) fn ab_or(name: &str, once: &std::sync::OnceLock<bool>) -> bool {
+    #[cfg(any(feature = "diagnostics", feature = "ab"))]
+    if let Some(picked) = crate::ab::pick(name) {
+        return picked;
+    }
+    *once.get_or_init(|| on(name))
+}
+
 /// A switch that is on unless its variable is `0`, read once; with
 /// `VICTORY_AB` naming it (diagnostics builds, `crate::ab`), on and off while
 /// the title runs.

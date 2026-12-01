@@ -685,7 +685,7 @@ static SAME: AtomicU64 = AtomicU64::new(0);
 /// written before the title is told its submission ran.
 fn same() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_TEXBACK_SAME"))
+    crate::switch::ab_or("VICTORY_TEXBACK_SAME", &ON)
 }
 
 

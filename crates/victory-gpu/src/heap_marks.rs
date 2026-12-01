@@ -31,6 +31,12 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Whether the switch is on.
 pub(crate) fn on() -> bool {
+    // Diagnostics: `VICTORY_HEAP_SYNC_LATE` in an A/B asks the round at the
+    // preparing again (records written after the submit call are seen).
+    #[cfg(feature = "diagnostics")]
+    if crate::ab::pick("VICTORY_HEAP_SYNC_LATE") == Some(true) {
+        return false;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::switch::on("VICTORY_HEAP_SYNC_AT_SUBMIT"))
 }

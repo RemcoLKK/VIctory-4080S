@@ -172,6 +172,8 @@ mod picked;
 mod pool;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod popwatch;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod slottrace;
 #[cfg(windows)]
 pub mod procmem;
 #[cfg(windows)]

@@ -783,7 +783,7 @@ pub(super) struct Own {
 /// recorded).
 fn beside() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_SEND_BESIDE"))
+    crate::switch::ab_or("VICTORY_SEND_BESIDE", &ON)
 }
 
 /// Runs whose pairs are one piece of work.

@@ -111,7 +111,7 @@ fn placed_order() -> bool {
 /// frame where the title asks for 33.3).
 fn placed_reads() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_PLACED_READS"))
+    crate::switch::ab_or("VICTORY_PLACED_READS", &ON)
 }
 
 /// Whether a fill behind a copy at its place in a list that reads only bytes

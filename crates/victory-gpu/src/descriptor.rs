@@ -2042,6 +2042,8 @@ static HAS_MADE_LATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// texture's own lock: nothing else is locked here).
 #[cfg(windows)]
 pub(crate) fn texture_made(resource: usize) {
+    #[cfg(feature = "diagnostics")]
+    crate::slottrace::resource(crate::slottrace::Cause::CopyMade, resource);
     let mut made = MADE_LATE.lock().unwrap_or_else(|e| e.into_inner());
     made.push(resource);
     HAS_MADE_LATE.store(true, std::sync::atomic::Ordering::Release);

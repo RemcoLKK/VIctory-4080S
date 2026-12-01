@@ -1320,6 +1320,8 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
     let Some(staging) = staging(resource, &copy, first) else {
         return;
     };
+    #[cfg(feature = "diagnostics")]
+    crate::slottrace::resource(crate::slottrace::Cause::Upload, resource as usize);
     UPLOAD_STAGED.set(true);
     use std::sync::atomic::Ordering::Relaxed;
     let baking = BAKING.get();

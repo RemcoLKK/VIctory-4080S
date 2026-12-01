@@ -383,6 +383,12 @@ struct Flip {
 /// were page faults in a texture made and shown in the last tenth of a
 /// second.
 pub(crate) fn show_after() -> bool {
+    // (Diagnostics only: a measurement of what it costs in pops; its device
+    // losses are why it is on.)
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_SHOW_AFTER") {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_SHOW_AFTER").is_some_and(|v| v != "0"))
 }
@@ -1644,7 +1650,7 @@ fn host_texture_left_out() {
 /// 77.8/108.9/268.7 ms (0 spikes >= 300 ms vs 2).
 pub(crate) fn due_index() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_DUE_INDEX"))
+    crate::switch::ab_or("VICTORY_DUE_INDEX", &ON)
 }
 
 /// Which global census bucket (`c[2]`, `c[3]`, `c[5]`) an [`Entry`] contributes
@@ -4338,6 +4344,11 @@ impl HostHeap {
                 self.quick_is(index, 0);
                 self.made.set(index, 0);
                 let kept = neutral_for(&view, self.at(index));
+                #[cfg(feature = "diagnostics")]
+                crate::slottrace::view(
+                    if kept.is_some() { crate::slottrace::Cause::AfterNeutral } else { crate::slottrace::Cause::AfterNull },
+                    &view,
+                );
                 self.put(index);
                 self.clear_twin(index);
                 LATE[3].fetch_add(u64::from(kept.is_some()), Relaxed);
@@ -4558,6 +4569,11 @@ impl HostHeap {
             let view = view_at(f.key as u32, (f.key >> 32) as u32);
             let there = shown != 0 || f.late.is_some();
             let (true, true, Some(view)) = (f.key != 0 && record_key(f.handle) == f.key, there, view) else {
+                #[cfg(feature = "diagnostics")]
+                match view_at(f.key as u32, (f.key >> 32) as u32) {
+                    Some(v) => crate::slottrace::view(crate::slottrace::Cause::FlipDropped, &v),
+                    None => crate::slottrace::unknown(crate::slottrace::Cause::FlipDropped),
+                }
                 FLIPPED[1].fetch_add(1, Relaxed);
                 LATE[4].fetch_add(u64::from(f.late.is_some()), Relaxed);
                 continue;
@@ -4569,11 +4585,19 @@ impl HostHeap {
                 let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
                 let len = crate::resource::placed_bytes(resource).unwrap_or(1);
                 if crate::texture::mapped_bytes(address as *const u8, len as usize) == 0 {
+                    #[cfg(feature = "diagnostics")]
+                    crate::slottrace::view(crate::slottrace::Cause::FlipDropped, &view);
                     LATE[4].fetch_add(1, Relaxed);
                     continue;
                 }
             }
-            if let Some(kept) = make(&view, self.at(f.index)) {
+            let made_now = make(&view, self.at(f.index));
+            #[cfg(feature = "diagnostics")]
+            crate::slottrace::view(
+                if made_now.is_some() { crate::slottrace::Cause::Flipped } else { crate::slottrace::Cause::FlipFailed },
+                &view,
+            );
+            if let Some(kept) = made_now {
                 #[cfg(feature = "diagnostics")]
                 note_before(f.index, shown, if f.late.is_some() { "shown after its upload" } else { "flip" });
                 self.put(f.index);
@@ -4764,7 +4788,13 @@ impl HostHeap {
             return;
         }
         let kept = match view_at(key as u32, (key >> 32) as u32) {
-            Some(view) => neutral_for(&view, self.at(index)),
+            Some(view) => {
+                #[cfg(feature = "diagnostics")]
+                if !self.sampler && is_texture_view(&view) {
+                    crate::slottrace::view(crate::slottrace::Cause::Unmade, &view);
+                }
+                neutral_for(&view, self.at(index))
+            }
             None => {
                 null_view(self.at(index));
                 None
@@ -4789,7 +4819,13 @@ impl HostHeap {
             return;
         }
         let kept = match view_at(key as u32, (key >> 32) as u32) {
-            Some(view) => neutral_for(&view, self.at(index)),
+            Some(view) => {
+                #[cfg(feature = "diagnostics")]
+                if !self.sampler && is_texture_view(&view) {
+                    crate::slottrace::view(crate::slottrace::Cause::Unmade, &view);
+                }
+                neutral_for(&view, self.at(index))
+            }
             None => {
                 null_view(self.at(index));
                 None
@@ -6020,6 +6056,14 @@ impl HostHeap {
             // Not a view of ours (never written, or of a resource the
             // title released): nothing to read.
             if shown != 0 {
+                #[cfg(feature = "diagnostics")]
+                if !self.sampler {
+                    match view_at(shown as u32, (shown >> 32) as u32) {
+                        Some(old) if is_texture_view(&old) => crate::slottrace::view(crate::slottrace::Cause::Unknown, &old),
+                        Some(_) => {}
+                        None => crate::slottrace::unknown(crate::slottrace::Cause::Unknown),
+                    }
+                }
                 self.quick_is(index, 0);
                 self.made.set(index, 0);
                 self.make_null(index);
@@ -6066,6 +6110,10 @@ impl HostHeap {
                 let kin = kin(&old, &view);
                 if kin == Kin::Same {
                     KEPT_VIEWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    #[cfg(feature = "diagnostics")]
+                    if is_texture_view(&view) {
+                        crate::slottrace::view(crate::slottrace::Cause::LaterKept, &view);
+                    }
                     drop(held);
                     self.unmake_stale(index, stale);
                     return Some((view, already_tabled));
@@ -6077,6 +6125,18 @@ impl HostHeap {
                     let kept = kept_meanwhile(&old, &view);
                     rewritten(kin, kept);
                     if kept {
+                        #[cfg(feature = "diagnostics")]
+                        if is_texture_view(&view) {
+                            use crate::slottrace::Cause;
+                            let cause = match kin {
+                                Kin::Moved => Cause::KeptMoved,
+                                Kin::Sized => Cause::KeptSized,
+                                Kin::Other => Cause::KeptOther,
+                                Kin::Same | Kin::None => Cause::LaterKept,
+                            };
+                            crate::slottrace::view(cause, &view);
+                            crate::slottrace::view(Cause::KeptOld, &old);
+                        }
                         drop(held);
                         self.unmake_stale(index, stale);
                         return Some((view, already_tabled));
@@ -6102,16 +6162,28 @@ impl HostHeap {
                     return Some((view, already_tabled));
                 }
                 let old = view_at(shown as u32, (shown >> 32) as u32);
-                let kept = old.is_some_and(|old| kept_meanwhile(&old, &view));
+                let kept = old.as_ref().is_some_and(|old| kept_meanwhile(old, &view));
                 if shown == 0 || !kept {
                     #[cfg(feature = "diagnostics")]
                     note_before(index, shown, "neutral, new texture");
                     self.quick_is(index, 0);
                     self.made.set(index, 0);
                     let kept = neutral_for(&view, self.at(index));
+                    #[cfg(feature = "diagnostics")]
+                    crate::slottrace::view(
+                        if kept.is_some() { crate::slottrace::Cause::NewNeutral } else { crate::slottrace::Cause::NewNull },
+                        &view,
+                    );
                     self.put(index);
                     self.clear_twin(index);
                     self.keep(index, kept);
+                }
+                #[cfg(feature = "diagnostics")]
+                if shown != 0 && kept {
+                    crate::slottrace::view(crate::slottrace::Cause::NewKept, &view);
+                    if let Some(old) = &old {
+                        crate::slottrace::view(crate::slottrace::Cause::KeptOld, old);
+                    }
                 }
                 let late = Some(crate::frame::current());
                 let flip = Flip { after, heap: std::ptr::from_ref(self) as usize, index, handle, key, late };
@@ -6137,6 +6209,18 @@ impl HostHeap {
             } else {
                 None
             };
+            #[cfg(feature = "diagnostics")]
+            if !self.sampler && is_texture_view(&view) {
+                use crate::slottrace::Cause;
+                let cause = match (later, kept.is_some(), stand_in.is_some()) {
+                    (true, _, true) => Cause::LaterNeutral,
+                    (true, _, false) => Cause::LaterNull,
+                    (false, true, _) => Cause::Made,
+                    (false, false, true) => Cause::MadeNeutral,
+                    (false, false, false) => Cause::MadeNull,
+                };
+                crate::slottrace::view(cause, &view);
+            }
             if kept.is_some() || !self.sampler {
                 self.put(index);
             }
@@ -6226,6 +6310,13 @@ impl HostHeap {
     pub(crate) fn shows(&self, index: u32, buffer: &ID3D12Resource) -> Option<bool> {
         use windows::core::Interface;
         Some(self.raw_in(index)? == buffer.as_raw() as usize)
+    }
+
+    /// What slot `index` shows now, for a check that it still is what it
+    /// was: the record it was made from (0: null or a stand-in) and the host
+    /// resource it keeps (0: none).
+    pub(crate) fn shown_state(&self, index: u32) -> (u64, usize) {
+        (self.made.get(index).unwrap_or(0), self.raw_in(index).unwrap_or(0))
     }
 
     fn raw_in(&self, index: u32) -> Option<usize> {
