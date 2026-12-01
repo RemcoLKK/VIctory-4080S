@@ -67,6 +67,14 @@ const SETTINGS: &[(&str, &str)] = &[
     // thread's preparing 4-6 ms a frame shorter, no errors. `--set VICTORY_SUBMIT_SPLIT=0` undoes it.
     ("VICTORY_SUBMIT_SPLIT", "1"),
     ("VICTORY_OFF_LINE", "1"),
+    // Pages of title buffers taken again go up to the card only where their dwords differ from what
+    // the card was last sent (upstream b8bf6d51, opt-in until now). Sent up whole, a page also went
+    // over what shaders had written on the card and the title never touched. In-run A/B, 20 min,
+    // 2026-12-01 (pop watch on, house scene, RTX 4080 SUPER): sent up 31.1 -> 2.8 MB a frame, over
+    // the bus 27.1 -> 12.2 MB; pop-watch frames with blips 11.8% -> 1.2% (lone blocks in 595 -> 50
+    // frames, the character's skin flashing black among them); frames +1.1% +-1.1 (35/62 pairs),
+    // preparing +2.4 ms for the compare. `--set VICTORY_SEND_CHANGED=0` undoes it.
+    ("VICTORY_SEND_CHANGED", "1"),
     ("VICTORY_WIDE_BACK", "1"),
     ("VICTORY_CARD_REHASH_RUNS", "1"),
     ("VICTORY_JOIN_COPIES", "1"),

@@ -4630,6 +4630,14 @@ fn wc_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
 /// Where a shader wrote in between, through a view nobody declared, the
 /// shader's stays.
 fn send_changed() -> bool {
+    #[cfg(any(feature = "diagnostics", feature = "ab"))]
+    if let Some(on) = crate::ab::pick("VICTORY_SEND_CHANGED") {
+        #[cfg(feature = "diagnostics")]
+        if crate::copystat::mode() != 0 {
+            return false;
+        }
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         #[cfg(feature = "diagnostics")]
