@@ -6313,7 +6313,17 @@ impl State {
             let recording = self.recording;
             // The whole range: a shader may index past the entries its
             // used-resource list names (descriptor arrays).
+            // (Diagnostics, `VICTORY_CALL_STATS=1`: each entry's time by what it
+            // was, counted when the next begins.)
+            #[cfg(feature = "diagnostics")]
+            crate::copystat::stage("tnew.setup", &mut mark);
+            #[cfg(feature = "diagnostics")]
+            let mut entry_kind: Option<&'static str> = None;
             for k in 0..n {
+                #[cfg(feature = "diagnostics")]
+                if let Some(what) = entry_kind.take() {
+                    crate::copystat::stage(what, &mut mark);
+                }
                 let index = first + k;
                 // A view this list has made before: its descriptor copied,
                 // and nothing more if nothing changed in the list since.
@@ -6321,6 +6331,10 @@ impl State {
                     && let Some(words) = crate::descriptor::record_at(table + u64::from(k) * 32)
                     && let Some(mut listed) = host.make_listed(recording, words, index)
                 {
+                    #[cfg(feature = "diagnostics")]
+                    {
+                        entry_kind = Some(if crate::descriptor::host::listed_made() { "tnew.listed_made" } else { "tnew.listed_copied" });
+                    }
                     let kind = group
                         .entry(k)
                         .map(|u| u.kind)
@@ -6367,6 +6381,10 @@ impl State {
                 let used = group.entry(k);
                 match crate::descriptor::view(table + u64::from(k) * 32) {
                     Some(View::Constant(address, size)) => {
+                        #[cfg(feature = "diagnostics")]
+                        {
+                            entry_kind = Some("tnew.constant");
+                        }
                         constants = true;
                         // Renderer port 5: title memory in place is the
                         // card's to read where it is; nothing is copied.
@@ -6394,6 +6412,10 @@ impl State {
                         host.constant_at(index, &buffer, gpu, size);
                     }
                     Some(view) => {
+                        #[cfg(feature = "diagnostics")]
+                        {
+                            entry_kind = Some("tnew.view");
+                        }
                         host.make_at(index, &view);
                         let kind = used.map(|u| u.kind).or_else(|| {
                             selected.binary_search(&k).ok().and_then(|_| view_kind(&view))
@@ -6416,12 +6438,20 @@ impl State {
                         }
                     }
                     None => {
+                        #[cfg(feature = "diagnostics")]
+                        {
+                            entry_kind = Some("tnew.null");
+                        }
                         host.make_null(index);
                         if used.is_some() {
                             once!(slot, "a table entry without a view");
                         }
                     }
                 }
+            }
+            #[cfg(feature = "diagnostics")]
+            if let Some(what) = entry_kind.take() {
+                crate::copystat::stage(what, &mut mark);
             }
             if shared_tables() && !constants {
                 SharedTables::add(heap_key, host.id(), first, n);

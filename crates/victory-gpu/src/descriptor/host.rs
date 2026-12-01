@@ -5505,8 +5505,12 @@ impl HostHeap {
                 made.listed
             };
             if let Some(made) = views.made.get(&words) {
+                #[cfg(feature = "diagnostics")]
+                LISTED_MADE.set(false);
                 return Some(emit(made, views));
             }
+            #[cfg(feature = "diagnostics")]
+            LISTED_MADE.set(true);
             let view = super::view_at(words[1], words[2])?;
             let at = 2 * views.made.len() as u32;
             // (A constant buffer's bytes are copied for each draw; the host
@@ -11746,6 +11750,19 @@ impl ListViews {
         debug_assert!(i < Self::SLOTS && !windows::core::Interface::as_raw(&self.heap).is_null());
         D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.start + i as usize * self.step }
     }
+}
+
+#[cfg(feature = "diagnostics")]
+thread_local! {
+    /// Whether the last [`HostHeap::make_listed`] of this thread made its view
+    /// (true) or copied one its recording had made (diagnostics: call stats).
+    static LISTED_MADE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`LISTED_MADE`]: whether this thread's last listed view was made, not copied.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn listed_made() -> bool {
+    LISTED_MADE.get()
 }
 
 thread_local! {
