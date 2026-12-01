@@ -298,6 +298,13 @@ changing protections for about 400 blocks made read-only again.
 
 ## Leads not taken here
 
+- Views of descriptor tables made per recording: 26,000-36,000 a frame at 2.9 us on the
+  list threads (77-104 ms of CPU a frame, the largest single item there), against 0.7 us
+  for one copied. About half had been made by some thread the frame before (24% by the same
+  one); within one frame the lists share few (keeping a thread's views for the frame made
+  15% fewer). A list of views kept from frame to frame and shared by the threads, checked
+  against host copies made anew, is the CPU lever for smaller PCs (diagnostics: the
+  `tnew.*` call-stats stages).
 - Mesh shaders declare their maximum outputs (128 vertices, 128 primitives, about 26 KB a
   group) and cull every primitive first: the console's counts come from one lane's
   allocation request (`emit::lower`, `mesh_prologue`). Passing the real counts needs a
