@@ -17120,9 +17120,26 @@ impl Host {
             } else {
                 crate::capture::probe(&self.device, list, texture)
             };
+            // A frame with the title's planes is watched as composed in the back buffer (it was
+            // not watched at all: in the world every frame has them, and nothing was seen).
             #[cfg(feature = "diagnostics")]
             let watched = if composed {
-                None
+                crate::popwatch::on()
+                    .then(|| {
+                        crate::barstat::rb(list, &[transition(
+                            &back,
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                            D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        )]);
+                        let taken = crate::popwatch::take(&self.device, list, &back);
+                        crate::barstat::rb(list, &[transition(
+                            &back,
+                            D3D12_RESOURCE_STATE_COPY_SOURCE,
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                        )]);
+                        taken
+                    })
+                    .flatten()
             } else {
                 crate::popwatch::take(&self.device, list, texture)
             };
