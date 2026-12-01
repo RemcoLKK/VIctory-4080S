@@ -5510,7 +5510,10 @@ impl HostHeap {
                 return Some(emit(made, views));
             }
             #[cfg(feature = "diagnostics")]
-            LISTED_MADE.set(true);
+            {
+                LISTED_MADE.set(true);
+                made_before(words);
+            }
             let view = super::view_at(words[1], words[2])?;
             let at = 2 * views.made.len() as u32;
             // (A constant buffer's bytes are copied for each draw; the host
@@ -11757,6 +11760,47 @@ thread_local! {
     /// Whether the last [`HostHeap::make_listed`] of this thread made its view
     /// (true) or copied one its recording had made (diagnostics: call stats).
     static LISTED_MADE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Diagnostics (`VICTORY_CALL_STATS=1`): whether a view a recording makes was
+/// made the frame before too, by this thread ("tnew.again_thread") or by any
+/// ("tnew.again_any"), or by none ("tnew.again_none"): what a cache kept from
+/// frame to frame could have copied instead.
+#[cfg(feature = "diagnostics")]
+fn made_before(words: [u32; 3]) {
+    use std::collections::HashSet;
+    if crate::copystat::stage_mark().is_none() {
+        return;
+    }
+    thread_local! {
+        static MINE: std::cell::RefCell<(u64, HashSet<[u32; 3]>, HashSet<[u32; 3]>)> =
+            std::cell::RefCell::new((0, HashSet::new(), HashSet::new()));
+    }
+    static ALL: Mutex<(u64, Option<HashSet<[u32; 3]>>, Option<HashSet<[u32; 3]>>)> = Mutex::new((0, None, None));
+    let frame = crate::frame::current();
+    let mine = MINE.with_borrow_mut(|(at, last, now)| {
+        if *at != frame {
+            // (One frame back only: a frame later than the last made, nothing.)
+            *last = if *at + 1 == frame { std::mem::take(now) } else { HashSet::new() };
+            now.clear();
+            *at = frame;
+        }
+        now.insert(words);
+        last.contains(&words)
+    });
+    let any = {
+        let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, last, now) = &mut *all;
+        if *at != frame {
+            *last = if *at + 1 == frame { now.take() } else { None };
+            *now = Some(HashSet::new());
+            *at = frame;
+        }
+        now.get_or_insert_with(HashSet::new).insert(words);
+        last.as_ref().is_some_and(|l| l.contains(&words))
+    };
+    let what = if mine { "tnew.again_thread" } else if any { "tnew.again_any" } else { "tnew.again_none" };
+    crate::copystat::by_method(what, std::time::Instant::now());
 }
 
 /// [`LISTED_MADE`]: whether this thread's last listed view was made, not copied.

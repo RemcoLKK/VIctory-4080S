@@ -2101,7 +2101,19 @@ pub(crate) fn log(frames: f64) {
                 )
             })
             .collect();
-        tracing::info!("  list calls by method, all threads (VICTORY_CALL_STATS=1): {}", top.join(", "));
+        // Counts that take no time of their own (`tnew.again_*`): always.
+        let counts: Vec<String> = all
+            .iter()
+            .skip(26)
+            .filter(|c| c.0.starts_with("tnew.again"))
+            .map(|&(m, n, _)| format!("{} {:.0}/frame", method_name(m), n as f64 / frames))
+            .collect();
+        tracing::info!(
+            "  list calls by method, all threads (VICTORY_CALL_STATS=1): {}{}{}",
+            top.join(", "),
+            if counts.is_empty() { "" } else { "; counted: " },
+            counts.join(", ")
+        );
     }
     log_memory();
     let ranges = RANGES.lock().unwrap_or_else(|e| e.into_inner()).take();
