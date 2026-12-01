@@ -219,6 +219,58 @@ Every A/B of 2026-11-29 and -30 ran with `VICTORY_PORT_CONSTANTS=1` and the card
 limit: what shortened only the submitting thread could not show then, so those results
 (`SUBMIT_SPLIT` measured neutral among them) may be worth measuring again.
 
+## The flashing skin, and pages sent up whole (2026-12-01, morning)
+
+The user's "flickering textures": the player character's skin went black, and his tank top
+white, for one to four frames, about one frame in five in the balcony scene. The pop watch
+(`VICTORY_POP_WATCH`, diagnostics) counts such blips; a slot trace (`crate::slottrace`, also
+diagnostics) logs per frame what each texture's slots showed (made, kept, the neutral texture,
+null, flips, host copies made, uploads), around blips and in calm frames.
+
+What did not change the flashes (in-run A/Bs, house and balcony, 5-20 minutes each):
+`VICTORY_KEEP_SHOWN`, `VICTORY_STORE_BESIDE`, `VICTORY_SHOW_AFTER`, `VICTORY_SHOW_NEW_LATER`,
+the heaps' round asked at the preparing again (`HEAP_SYNC_AT_SUBMIT` and `HEAP_SYNC_FIRST`
+off), `VICTORY_UAV_FOLD`, `VICTORY_TABLE_SAME`, two ways of showing resident textures at once
+instead of the neutral one, and in whole runs `VICTORY_PORT_CONSTANTS=1` and
+`VICTORY_TEXTURE_SOFT_MB=0`. A caution for such A/Bs: the large blips come in clusters, so
+counting frames with them is noisy. One 20-minute run showed none with `UAV_FOLD` and
+`TABLE_SAME` both off, and its repeat showed the most there.
+
+What did: `VICTORY_SEND_CHANGED=1` (upstream b8bf6d51, opt-in until now, a play default from
+here). A page of a title buffer taken again goes up to the card only where its dwords differ
+from what the card was last sent; sent up whole, a page also went over what shaders had
+written on the card and the title never touched. In-run A/B, 20 minutes, house scene:
+
+| | `SEND_CHANGED` off | on |
+|---|---|---|
+| sent up a frame (`VICTORY_SEND_OWN`) | 31.1 MB (median 33.1) | 2.8 MB (median 1.2) |
+| over the bus a frame | 27.1 MB | 12.2 MB |
+| pop-watch frames with blips | 11.8% (346 of 2,936) | 1.2% (38 of 3,236) |
+| frames with lone blocks | 595 | 50 |
+| frames | | +1.1% +-1.1 (35 of 62 pairs), median -0.6 ms |
+
+The preparing grows 2.4 ms a frame for the compare. On six cores (affinity 0xFFF, frame
+generation off, a stand-in for a smaller PC; 10.6 of 12 hardware threads busy) the compare
+costs: -1.9% +-0.9 frames (8 of 32 pairs better). It stays on for the pictures. Most of the bytes were one 174 MB title
+buffer (0xb10000) the title writes again every frame with the same values (27.7 MB a frame).
+
+Other in-run A/Bs of the morning (frames, paired phases):
+
+| Change | Result |
+|---|---|
+| `VICTORY_TABLE_SAME` off vs on (play default) | on +7.1% and +7.6% (21 of 31 pairs, two runs): keep |
+| `VICTORY_UAV_FOLD` with `TABLE_SAME` on | -1.1% and -1.4% (+-2%), p90 3 ms worse; left on, upstream measured it at 1440p where the card is the limit |
+| `VICTORY_SUBMIT_FRAMES=2` (a present more in the line) | median 1.3-2.9 ms shorter, p90 worse, a frame more latency: not taken |
+| `VICTORY_PLACED_READS`, `VICTORY_CUT_WAITING` | within noise; no submission was refused in the house, so `PLACED_READS` never acts there |
+| `VICTORY_SHARED_TABLES` (with `PARK_TABLES`, `SAME_TABLES`) | within noise |
+| `VICTORY_GUARD_HOT` with `SEND_CHANGED` on | -1.6% +-1.6; preparing +5 ms, blocks made read-only only 10% fewer |
+
+Where the time goes now (release, house): the list threads take about 200 ms of CPU a frame
+(4.8 cores), two thirds of it in descriptor tables (`State::tables`; 10,500 tables a frame made
+afresh at 11 us, a quarter of the threads' time in the driver making views). The submitting
+thread: `GetWriteWatch` 13%, copies 11%, the preludes 13%. All threads: about 20 ms a frame
+changing protections for about 400 blocks made read-only again.
+
 ## Leads not taken here
 
 - Mesh shaders declare their maximum outputs (128 vertices, 128 primitives, about 26 KB a
